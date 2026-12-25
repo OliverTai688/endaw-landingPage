@@ -3,43 +3,24 @@
  *
  * Queries payment status for a given MerchantTradeNo.
  *
- * Phase 1: Returns local DB Payment record only.
- * TODO (Phase 2): Call ECPay TradeInfoQuery to sync remote status before returning.
+ * 交易編號猜得到，所以只回「這筆付了沒」，不回金額、訂單編號或任何跟人有關的資料。
+ * 完整的付款紀錄在後台訂單頁。
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
-// TODO (Phase 2): import { buildTradeInfoQuery } from '@/lib/ecpay';
 
 const QuerySchema = z.object({
-  merchantTradeNo: z.string().min(1, 'merchantTradeNo is required'),
+  merchantTradeNo: z.string().min(1, 'merchantTradeNo is required').max(20),
 });
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { merchantTradeNo } = QuerySchema.parse(body);
+    const { merchantTradeNo } = QuerySchema.parse(await request.json());
 
-    // TODO (Phase 2): Call ECPay TradeInfoQuery to get live status from ECPay,
-    // then reconcile with our local DB record before returning.
-    // const query = buildTradeInfoQuery(merchantTradeNo);
-    // const ecpayResult = await query.read();
-
-    // Phase 1: Query local DB only
     const payment = await prisma.payment.findUnique({
       where: { merchantTradeNo },
-      include: {
-        order: {
-          select: {
-            id: true,
-            orderNumber: true,
-            status: true,
-            paymentStatus: true,
-            totalAmount: true,
-            currency: true,
-          },
-        },
-      },
+      select: { merchantTradeNo: true, paymentStatus: true },
     });
 
     if (!payment) {
@@ -49,22 +30,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        merchantTradeNo: payment.merchantTradeNo,
-        ecpayTradeNo: payment.ecpayTradeNo,
-        paymentStatus: payment.paymentStatus,
-        paymentMethod: payment.paymentMethod,
-        totalAmount: payment.totalAmount,
-        rtnCode: payment.rtnCode,
-        rtnMsg: payment.rtnMsg,
-        paidAt: payment.paidAt,
-        order: payment.order,
-        // Phase 1 notice: status is from local DB, not live ECPay query
-        _note: 'Status reflects last callback from ECPay. Phase 2 will add live query.',
-      },
-    });
+    return NextResponse.json({ success: true, data: payment });
   } catch (error: unknown) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
@@ -72,11 +38,7 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    console.error('[ECPay Query] Error:', message);
-    return NextResponse.json(
-      { success: false, error: message },
-      { status: 500 }
-    );
+    console.error('[ECPay Query] Error:', error instanceof Error ? error.message : error);
+    return NextResponse.json({ success: false, error: '查詢失敗，請稍後再試' }, { status: 500 });
   }
 }

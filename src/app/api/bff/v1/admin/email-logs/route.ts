@@ -3,12 +3,12 @@
  * Query params: page (default 1), limit (default 20), orderId?, status?
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth-server';
 import prisma from '@/lib/prisma';
-import { checkInternalAccess } from '@/lib/auth-server';
 
 export async function GET(req: NextRequest) {
-  const ok = await checkInternalAccess();
-  if (!ok) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
 
   const { searchParams } = new URL(req.url);
   const page = Math.max(1, Number(searchParams.get('page') ?? 1));

@@ -1,7 +1,6 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { motion } from "framer-motion";
 import {
     LayoutDashboard,
     ClipboardList,
@@ -10,7 +9,6 @@ import {
     FileEdit,
     Megaphone,
     BarChart3,
-    LogOut,
     Calendar,
     Music2,
     GraduationCap,
@@ -70,11 +68,6 @@ export function AdminSidebar() {
     const pathname = usePathname();
     const router = useRouter();
 
-    const handleLogout = () => {
-        document.cookie = "internal_access=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
-        router.push("/home");
-    };
-
     const isActive = (href: string) => {
         if (href === "/admin") return pathname === "/admin";
         return pathname.startsWith(href);
@@ -122,20 +115,6 @@ export function AdminSidebar() {
                     </div>
                 ))}
             </nav>
-
-            {/* Logout */}
-            <div className="p-2 md:p-4 border-t border-white/5">
-                <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    onClick={handleLogout}
-                    className="w-full flex items-center justify-center md:justify-start gap-3 px-3 md:px-4 py-3.5 rounded-xl text-sm text-gray-400 hover:text-white hover:bg-red-500/10 transition-all duration-300 touch-manipulation min-h-[44px]"
-                    title="登出"
-                >
-                    <LogOut size={18} />
-                    <span className="hidden md:block">登出</span>
-                </motion.button>
-            </div>
         </div>
     );
 }

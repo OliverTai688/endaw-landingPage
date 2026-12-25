@@ -4,9 +4,9 @@
  * POST /api/bff/v1/admin/email-templates/preview — render preview (future)
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth-server';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
-import { checkInternalAccess } from '@/lib/auth-server';
 import { EmailTemplateType } from '@prisma/client';
 
 const DEFAULT_BODIES: Record<EmailTemplateType, { subject: string; body: string }> = {
@@ -24,18 +24,15 @@ const DEFAULT_BODIES: Record<EmailTemplateType, { subject: string; body: string 
 };
 
 async function ensureTemplates() {
-  for (const [type, def] of Object.entries(DEFAULT_BODIES) as [EmailTemplateType, typeof DEFAULT_BODIES[EmailTemplateType]][]) {
-    await prisma.emailTemplate.upsert({
-      where: { type },
-      update: {},
-      create: { type, subject: def.subject, body: def.body },
-    });
-  }
+  await prisma.emailTemplate.createMany({
+    data: (Object.keys(DEFAULT_BODIES) as EmailTemplateType[]).map((type) => ({ type, ...DEFAULT_BODIES[type] })),
+    skipDuplicates: true,
+  });
 }
 
-export async function GET(_req: NextRequest) {
-  const ok = await checkInternalAccess();
-  if (!ok) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+export async function GET(req: NextRequest) {
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
 
   await ensureTemplates();
   const templates = await prisma.emailTemplate.findMany({ orderBy: { type: 'asc' } });
@@ -43,8 +40,8 @@ export async function GET(_req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const ok = await checkInternalAccess();
-  if (!ok) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
 
   const { searchParams } = new URL(req.url);
   const type = searchParams.get('type') as EmailTemplateType | null;

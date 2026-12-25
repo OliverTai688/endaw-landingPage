@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('[ECPay Create] Error:', message);
     return NextResponse.json(
-      { success: false, error: message },
+      { success: false, error: '建立付款失敗，請稍後再試' },
       { status: 500 }
     );
   }

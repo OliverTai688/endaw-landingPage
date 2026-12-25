@@ -8,9 +8,9 @@
  * - Logs every attempt to EmailLog table
  */
 import 'server-only';
-import nodemailer from 'nodemailer';
 import prisma from '@/lib/prisma';
 import { EmailTemplateType } from '@prisma/client';
+import { MAIL_NOT_CONFIGURED, escapeHtml, getMailer } from '@/lib/mailer';
 
 // ─── Default templates ────────────────────────────────────────────────────────
 
@@ -90,7 +90,7 @@ function render(template: string, vars: Record<string, string>): string {
   let result = template;
   // Replace {{variable}} placeholders
   for (const [key, value] of Object.entries(vars)) {
-    result = result.replaceAll(`{{${key}}}`, value ?? '');
+    result = result.replaceAll(`{{${key}}}`, () => value ?? '');
   }
   // Remove unused {{#if ...}}...{{/if}} blocks (simple — not nested)
   result = result.replace(/{{#if \w+}}[\s\S]*?{{\/if}}/g, '');
@@ -105,16 +105,11 @@ function renderWithConditionals(template: string, vars: Record<string, string>):
   return render(result, vars);
 }
 
-// ─── Nodemailer transporter ────────────────────────────────────────────────────
-
-function getTransporter() {
-  return nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-      user: process.env.GMAIL_USER,
-      pass: process.env.GMAIL_APP_PASSWORD,
-    },
-  });
+/** 內文用：除了我們自己組好的 HTML，每個值都先轉義。主旨是純文字，不用。 */
+function escapeVars(vars: Record<string, string>, htmlKeys: string[] = []): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(vars).map(([key, value]) => [key, htmlKeys.includes(key) ? value : escapeHtml(value)])
+  );
 }
 
 // ─── Template loader (auto-seeds defaults) ────────────────────────────────────
@@ -175,14 +170,14 @@ interface OrderEmailPayload {
 
 export async function sendOrdererConfirmation(payload: OrderEmailPayload) {
   const template = await getTemplate(EmailTemplateType.ORDER_CONFIRMATION_ORDERER);
-  const transporter = getTransporter();
+  const transporter = getMailer();
 
   // Build attendee list HTML
   const attendeeListHtml = payload.attendees
     .map(
       (a, i) =>
         `<div style="padding:10px 16px;border-bottom:1px solid #e0e0e0;font-size:13px;background:${i % 2 === 0 ? '#fff' : '#fafafa'}">
-          <strong>${i + 1}. ${a.name}</strong>${a.email ? `<span style="color:#888;margin-left:8px">${a.email}</span>` : ''}
+          <strong>${i + 1}. ${escapeHtml(a.name)}</strong>${a.email ? `<span style="color:#888;margin-left:8px">${escapeHtml(a.email)}</span>` : ''}
         </div>`
     )
     .join('');
@@ -199,9 +194,10 @@ export async function sendOrdererConfirmation(payload: OrderEmailPayload) {
   };
 
   const subject = renderWithConditionals(template.subject, vars);
-  const body = renderWithConditionals(template.body, vars);
+  const body = renderWithConditionals(template.body, escapeVars(vars, ['attendeeList']));
 
   try {
+    if (!transporter) throw new Error(MAIL_NOT_CONFIGURED);
     await transporter.sendMail({
       from: `"ENDAW" <${process.env.GMAIL_USER}>`,
       to: payload.ordererEmail,
@@ -235,7 +231,7 @@ export async function sendOrdererConfirmation(payload: OrderEmailPayload) {
 
 export async function sendAttendeeConfirmations(payload: OrderEmailPayload) {
   const template = await getTemplate(EmailTemplateType.ORDER_CONFIRMATION_ATTENDEE);
-  const transporter = getTransporter();
+  const transporter = getMailer();
 
   const emailableAttendees = payload.attendees.filter(
     (a) => a.email && a.email !== payload.ordererEmail
@@ -251,9 +247,10 @@ export async function sendAttendeeConfirmations(payload: OrderEmailPayload) {
     };
 
     const subject = renderWithConditionals(template.subject, vars);
-    const body = renderWithConditionals(template.body, vars);
+    const body = renderWithConditionals(template.body, escapeVars(vars));
 
     try {
+      if (!transporter) throw new Error(MAIL_NOT_CONFIGURED);
       await transporter.sendMail({
         from: `"ENDAW" <${process.env.GMAIL_USER}>`,
         to: attendee.email!,

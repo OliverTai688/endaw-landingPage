@@ -62,9 +62,10 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json({ success: true, data: instruments });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error('[music]', error);
     return NextResponse.json(
-      { success: false, error: error.message },
+      { success: false, error: '讀取失敗，請稍後再試' },
       { status: 500 }
     );
   }

@@ -6,9 +6,9 @@
  * Requires admin cookie.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth-server';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
-import { checkInternalAccess } from '@/lib/auth-server';
 
 const FieldSchema = z.object({
   label: z.string().min(1),
@@ -22,11 +22,11 @@ const FieldSchema = z.object({
 });
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ok = await checkInternalAccess();
-  if (!ok) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
 
   const { id } = await params;
   const fields = await prisma.registrationField.findMany({
@@ -40,8 +40,8 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ok = await checkInternalAccess();
-  if (!ok) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
 
   const { id } = await params;
   const body = await req.json();
@@ -57,8 +57,8 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ok = await checkInternalAccess();
-  if (!ok) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
 
   const { id: contentId } = await params;
   const { searchParams } = new URL(req.url);
@@ -79,8 +79,8 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const ok = await checkInternalAccess();
-  if (!ok) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
 
   const { id: contentId } = await params;
   const { searchParams } = new URL(req.url);

@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageSquare, X, Send, Image as ImageIcon, Type, Info, CheckCircle2, AlertCircle, Camera, Check } from "lucide-react";
 import { sendFeedbackEmail } from "@/app/admin/actions";
+import { useAdminHint } from "@/lib/admin-hint";
 import { domToPng } from "modern-screenshot";
 
 interface FeedbackOverlayProps {
@@ -12,7 +13,7 @@ interface FeedbackOverlayProps {
 }
 
 export default function FeedbackOverlay({ children, pageName }: FeedbackOverlayProps) {
-    const [isInternal, setIsInternal] = useState(false);
+    const isInternal = useAdminHint();
     const [isFeedbackMode, setIsFeedbackMode] = useState(false);
     const [showModal, setShowModal] = useState(false);
     const [selectedElement, setSelectedElement] = useState<{ context: string; x: number; y: number } | null>(null);
@@ -25,14 +26,6 @@ export default function FeedbackOverlay({ children, pageName }: FeedbackOverlayP
     const [screenshot, setScreenshot] = useState<string | null>(null);
     const [isCapturing, setIsCapturing] = useState(false);
     const [status, setStatus] = useState<"idle" | "sending" | "success" | "error">("idle");
-
-    useEffect(() => {
-        const cookies = document.cookie.split('; ');
-        const authCookie = cookies.find(row => row.startsWith('internal_access='));
-        if (authCookie && authCookie.split('=')[1] === 'true') {
-            setIsInternal(true);
-        }
-    }, []);
 
     // Handle Hover to show precision highlight
     const handleGlobalMouseMove = useCallback((e: MouseEvent) => {

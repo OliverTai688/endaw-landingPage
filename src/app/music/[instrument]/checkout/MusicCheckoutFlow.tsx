@@ -128,7 +128,6 @@ export default function MusicCheckoutFlow({ pkg, instrument }: Props) {
         carruerNum: ordererInfo.carruerNum || undefined,
         donationCode: ordererInfo.donationCode || undefined,
         rentalRequested,
-        rentalAmount,
         attendees,
         fieldValues: orderFieldValues,
       }),

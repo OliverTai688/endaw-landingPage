@@ -20,6 +20,29 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## 後台登入
+
+網址是 `/internal-access`，密碼來自環境變數 `ADMIN_PASSWORD`。
+
+- 至少 16 個字。沒設定或太短，後台整個關著，登入頁會說「後台密碼還沒設定」。
+- 登入 12 小時後過期。換掉 `ADMIN_PASSWORD` 再部署一次，所有人都會登出。
+- 同一個來源 15 分鐘內錯 5 次就要等。
+
+新增後台介面時，第一行一定要叫 `requireAdmin`（`src/lib/auth-server.ts`），並在 `tests/endpoints.mjs` 登記，不然測試會失敗。
+
+## 測試
+
+測試會清空資料庫，所以只准用本機、名稱以 `endaw_` 開頭的資料庫。
+
+```bash
+createdb endaw_test
+export TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/endaw_test
+DATABASE_URL=$TEST_DATABASE_URL pnpm prisma db push   # 第一次
+pnpm build && pnpm test                               # 會自己在 4410 開站
+```
+
+需要 Node 22.18 以上。
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

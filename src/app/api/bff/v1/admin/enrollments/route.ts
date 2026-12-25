@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth-server';
 import prisma from '@/lib/prisma';
 import { EnrollmentStatus } from '@prisma/client';
 
 // GET /api/bff/v1/admin/enrollments
 // Query params: id (single), status, customerId, page, limit
 export async function GET(req: NextRequest) {
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
@@ -72,6 +76,9 @@ export async function GET(req: NextRequest) {
 
 // POST — Activate a new enrollment for an order
 export async function POST(req: NextRequest) {
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
+
   try {
     const body = await req.json();
     const { orderId, customerId, packageId, startDate, adminNotes, activatedBy } = body;
@@ -133,6 +140,9 @@ export async function POST(req: NextRequest) {
 
 // PATCH — Update enrollment status or notes
 export async function PATCH(req: NextRequest) {
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
+
   try {
     const body = await req.json();
     const { id, status, startDate, adminNotes } = body;
@@ -179,6 +189,9 @@ export async function PATCH(req: NextRequest) {
 
 // DELETE — Remove enrollment
 export async function DELETE(req: NextRequest) {
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
