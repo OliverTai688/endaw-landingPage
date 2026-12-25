@@ -38,7 +38,8 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json({ success: true, data: products });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    console.error('[products]', error);
+    return NextResponse.json({ success: false, error: '讀取失敗，請稍後再試' }, { status: 500 });
   }
 }

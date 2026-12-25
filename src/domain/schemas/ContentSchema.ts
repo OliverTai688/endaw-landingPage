@@ -16,7 +16,7 @@ export const MusicSchema = z.object({
     rentalOffsetAllowed: z.boolean().default(false),
 });
 
-export const ContentSchema = z.object({
+const ContentFields = z.object({
     title: z.string().min(1, "Title is required").max(100),
     subtitle: z.string().max(200).optional(),
     description: z.string().min(1, "Description is required"),
@@ -28,7 +28,9 @@ export const ContentSchema = z.object({
     metadata: z.record(z.string(), z.any()).optional(),
     workshop: WorkshopSchema.optional(),
     music: MusicSchema.optional(),
-}).refine((data) => {
+});
+
+export const ContentSchema = ContentFields.refine((data) => {
     if (data.contentType === ContentType.WORKSHOP && !data.workshop) {
         return false;
     }
@@ -42,7 +44,7 @@ export const ContentSchema = z.object({
 });
 
 export const CreateContentSchema = ContentSchema;
-export const UpdateContentSchema = ContentSchema.partial();
+export const UpdateContentSchema = ContentFields.partial();
 
 export type CreateContentInput = z.infer<typeof CreateContentSchema>;
 export type UpdateContentInput = z.infer<typeof UpdateContentSchema>;

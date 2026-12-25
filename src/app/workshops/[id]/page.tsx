@@ -9,6 +9,7 @@ import Navbar from "@/components/navbar";
 import Footer from "@/components/footer";
 import { CountdownTimer } from "@/components/shared/countdown-timer";
 import { FAQAccordion } from "@/components/shared/faq-accordion";
+import { RichText } from "@/components/shared/rich-text";
 import { workshopFAQs } from "@/data/workshops";
 import FeedbackOverlay from "@/components/admin/FeedbackOverlay";
 import { useState, useEffect } from "react";
@@ -237,10 +238,7 @@ export default function WorkshopDetailPage() {
                                     <div className="w-1 h-8 bg-gold rounded" />
                                     工作坊介紹
                                 </h2>
-                                <div
-                                    className="prose prose-invert prose-lg max-w-none"
-                                    dangerouslySetInnerHTML={{ __html: workshop.description }}
-                                />
+                                <RichText className="prose prose-invert prose-lg max-w-none" html={workshop.description} />
                             </motion.section>
 
                             {/* Gallery */}
@@ -319,20 +317,14 @@ export default function WorkshopDetailPage() {
                                 </h2>
                                 <div className="space-y-6">
                                     <div className="bg-gradient-to-br from-gray-900/50 to-black/50 border border-gray-800 rounded-lg p-6">
-                                        <div
-                                            className="prose prose-invert max-w-none"
-                                            dangerouslySetInnerHTML={{ __html: workshop.policies.attendanceRules }}
-                                        />
+                                        <RichText className="prose prose-invert max-w-none" html={workshop.policies.attendanceRules} />
                                     </div>
                                     <div className="bg-gradient-to-br from-orange-900/20 to-black/50 border border-orange-800/30 rounded-lg p-6">
                                         <div className="flex items-start gap-3 mb-4">
                                             <AlertCircle size={20} className="text-orange-400 flex-shrink-0 mt-1" />
                                             <h3 className="text-xl font-light text-orange-300">退費規則</h3>
                                         </div>
-                                        <div
-                                            className="prose prose-invert max-w-none"
-                                            dangerouslySetInnerHTML={{ __html: workshop.policies.refundPolicy }}
-                                        />
+                                        <RichText className="prose prose-invert max-w-none" html={workshop.policies.refundPolicy} />
                                     </div>
                                 </div>
                             </motion.section>

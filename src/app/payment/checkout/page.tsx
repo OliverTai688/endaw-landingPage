@@ -12,6 +12,7 @@
 import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
 import prisma from '@/lib/prisma';
+import { ordererName } from '@/lib/orderer';
 import CheckoutClient from './CheckoutClient';
 
 interface CheckoutPageProps {
@@ -53,7 +54,7 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
     totalAmount: order.totalAmount,
     currency: order.currency,
     customer: {
-      name: order.customer.name,
+      name: ordererName(order),
       email: order.customer.email,
     },
     productItems: order.productItems.map((item) => ({

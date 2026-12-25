@@ -12,6 +12,7 @@ import Navbar from "@/components/navbar";
 import Footer from "@/components/footer";
 import { PackageSelector } from "@/components/music/package-selector";
 import { FAQAccordion } from "@/components/shared/faq-accordion";
+import { RichText } from "@/components/shared/rich-text";
 import FeedbackOverlay from "@/components/admin/FeedbackOverlay";
 import type { Package as PackageType, Instrument, MonthlyAnnouncement } from "@/lib/types";
 import { useState, useEffect, useRef } from "react";
@@ -321,10 +322,7 @@ export default function InstrumentDetailPage() {
                             <div className="w-1 h-8 bg-gold rounded" />
                             課程介紹
                         </h2>
-                        <div
-                            className="prose prose-invert prose-lg max-w-none"
-                            dangerouslySetInnerHTML={{ __html: instrument.description }}
-                        />
+                        <RichText className="prose prose-invert prose-lg max-w-none" html={instrument.description} />
                     </motion.section>
 
                     {/* ── Equipment Info ── */}

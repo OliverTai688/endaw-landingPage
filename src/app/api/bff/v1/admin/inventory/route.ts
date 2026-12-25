@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth-server';
 import prisma from '@/lib/prisma';
 import { AdjustmentType } from '@prisma/client';
 import { z } from 'zod';
@@ -11,6 +12,9 @@ const StockAdjustmentSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
+
   try {
     const inventory = await prisma.productInventory.findMany({
       include: {
@@ -29,6 +33,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
+
   try {
     const body = await req.json();
     const validatedData = StockAdjustmentSchema.parse(body);

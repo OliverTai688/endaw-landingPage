@@ -12,12 +12,13 @@
  * - Idempotent: if Payment already COMPLETED, returns "1|OK" without double-processing
  * - Uses prisma.$transaction for atomic Payment + Order updates
  *
- * CSRF: This route is naturally exempt — Next.js middleware only matches "/contact",
+ * CSRF: This route is naturally exempt — src/proxy.ts does not match it,
  * and ECPay is a trusted server; we validate authenticity via CheckMacValue instead.
  */
 import { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
-import { verifyCallbackCheckMacValue } from '@/lib/ecpay';
+import { getMerchant, verifyCallbackCheckMacValue } from '@/lib/ecpay';
+import { ordererName } from '@/lib/orderer';
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 import { sendOrderConfirmationEmails } from '@/lib/email-service';
 
@@ -56,7 +57,7 @@ export async function POST(request: NextRequest) {
     // ── 2. Verify CheckMacValue ──────────────────────────────────────────────
     const isValid = verifyCallbackCheckMacValue(rawBody);
     if (!isValid) {
-      console.warn('[ECPay Callback] Invalid CheckMacValue. Body:', rawBody);
+      console.warn('[ECPay Callback] Invalid CheckMacValue. MerchantTradeNo:', rawBody.MerchantTradeNo);
       return err();
     }
 
@@ -68,6 +69,9 @@ export async function POST(request: NextRequest) {
       RtnCode,
       RtnMsg,
       PaymentDate,
+      MerchantID,
+      TradeAmt,
+      SimulatePaid,
     } = rawBody;
 
     if (!MerchantTradeNo) {
@@ -98,6 +102,21 @@ export async function POST(request: NextRequest) {
     }
 
     const isSuccess = RtnCode === '1';
+
+    // ── 5b. 收到的通知要跟這筆付款對得起來 ──────────────────────────────────
+    if (MerchantID !== getMerchant().config.MerchantID || (isSuccess && Number(TradeAmt) !== payment.totalAmount)) {
+      console.error(
+        `[ECPay Callback] MerchantID or TradeAmt mismatch for ${MerchantTradeNo}: ` +
+          `got ${TradeAmt}, expected ${payment.totalAmount}`
+      );
+      return err();
+    }
+
+    // 綠界後台的「模擬付款」沒有真的收到錢；正式環境不可以當成已付款
+    if (SimulatePaid === '1' && process.env.ECPAY_IS_SANDBOX === 'false') {
+      console.warn(`[ECPay Callback] Simulated payment ignored: ${MerchantTradeNo}`);
+      return ok();
+    }
 
     // ── 6. Atomic transaction: update Payment + Order ────────────────────────
     await prisma.$transaction(async (tx) => {
@@ -184,7 +203,7 @@ export async function POST(request: NextRequest) {
           quantity: order.quantity,
           orderMode: order.orderMode ?? 'B2C',
           companyName: order.companyName,
-          ordererName: order.customer.name,
+          ordererName: ordererName(order),
           ordererEmail: order.customer.email,
           ordererPhone: order.customer.phone,
           attendees: order.attendees.map((a) => ({ name: a.name, email: a.email })),
@@ -195,7 +214,7 @@ export async function POST(request: NextRequest) {
     return ok();
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
-    console.error('[ECPay Callback] Unexpected error:', message, rawBody);
+    console.error('[ECPay Callback] Unexpected error:', message, rawBody.MerchantTradeNo);
     // Return "0|Error" so ECPay knows to retry
     return err();
   }

@@ -1,38 +1,35 @@
 import { NextResponse } from 'next/server';
+import { isAdmin, requireAdmin } from '@/lib/auth-server';
 import { RepositoryFactory } from '@/infrastructure/RepositoryFactory';
 import { ContentService } from '@/application/use-cases/ContentUseCases';
 import { ContentType, PublishStatus, ContentEntity } from '@/domain/models/Content';
-import { checkInternalAccess } from '@/lib/auth-server';
 
 export async function GET(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
         const type = searchParams.get('type') as ContentType;
-        const isInternal = await checkInternalAccess();
+        const signedIn = await isAdmin();
 
         const repo = await RepositoryFactory.getRepository();
         const service = new ContentService(repo);
         let items = await service.getContentsByType(type);
 
         // If not authenticated, only show PUBLISHED items
-        if (!isInternal) {
+        if (!signedIn) {
             items = items.filter(item => item.publishStatus === PublishStatus.PUBLISHED);
         }
 
         return NextResponse.json(items);
     } catch (error: any) {
-        const { searchParams } = new URL(request.url);
-        const type = searchParams.get('type');
         console.error('API GET Error:', error);
-        return NextResponse.json({
-            error: error.message || 'Internal Server Error',
-            debug: { type, location: 'GET /api/content' }
-        }, { status: 500 });
+        return NextResponse.json({ error: '讀取失敗，請稍後再試' }, { status: 500 });
     }
 }
 
 export async function POST(request: Request) {
-    if (!await checkInternalAccess()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const denied = await requireAdmin(request);
+    if (denied) return denied;
+
     const data = await request.json();
     const repo = await RepositoryFactory.getRepository();
     const service = new ContentService(repo);
@@ -41,7 +38,9 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
-    if (!await checkInternalAccess()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const denied = await requireAdmin(request);
+    if (denied) return denied;
+
     const data = await request.json();
     const { id, ...updates } = data;
 
@@ -52,7 +51,9 @@ export async function PUT(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-    if (!await checkInternalAccess()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const denied = await requireAdmin(request);
+    if (denied) return denied;
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const action = searchParams.get('action');
@@ -76,7 +77,9 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-    if (!await checkInternalAccess()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const denied = await requireAdmin(request);
+    if (denied) return denied;
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
 

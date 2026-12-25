@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
+import { findOrCreateOrderer } from '@/lib/orderer';
 import { OrderStatus, PaymentStatus, OrderType, Prisma } from '@prisma/client';
 
 const AttendeeSchema = z.object({
@@ -36,7 +37,6 @@ const CreateMusicOrderSchema = z.object({
   fieldValues: z.record(z.string(), z.string()).optional(),
 
   rentalRequested: z.boolean().optional().default(false),
-  rentalAmount: z.number().int().min(0).optional().default(0),
 });
 
 function generateOrderNumber(): string {
@@ -52,7 +52,10 @@ export async function POST(req: NextRequest) {
 
     const pkg = await prisma.musicPackage.findUnique({
       where: { id: data.packageId },
-      select: { id: true, price: true, status: true, name: true },
+      select: {
+        id: true, price: true, status: true, name: true,
+        level: { select: { instrument: { select: { rentalAvailable: true, rentalPrice: true } } } },
+      },
     });
 
     if (!pkg) {
@@ -64,13 +67,13 @@ export async function POST(req: NextRequest) {
 
     const quantity = data.attendees.length;
     const subtotal = pkg.price * quantity;
-    const totalAmount = subtotal + (data.rentalAmount ?? 0);
+    // 租金跟課程價格一樣，只看資料庫裡的設定，不看瀏覽器送來的數字
+    const { rentalAvailable, rentalPrice } = pkg.level.instrument;
+    const rentalRequested = data.rentalRequested && rentalAvailable && rentalPrice > 0;
+    const rentalAmount = rentalRequested ? rentalPrice : 0;
+    const totalAmount = subtotal + rentalAmount;
 
-    const customer = await prisma.customer.upsert({
-      where: { email: data.email },
-      update: { name: data.name, phone: data.phone },
-      create: { name: data.name, email: data.email, phone: data.phone },
-    });
+    const orderer = await findOrCreateOrderer(data);
 
     const order = await prisma.order.create({
       data: {
@@ -78,7 +81,7 @@ export async function POST(req: NextRequest) {
         orderType: OrderType.MUSIC,
         status: OrderStatus.PENDING_PAYMENT,
         paymentStatus: PaymentStatus.PENDING,
-        customerId: customer.id,
+        customerId: orderer.customerId,
         musicPackageId: data.packageId,
         currency: 'TWD',
         subtotal,
@@ -95,10 +98,10 @@ export async function POST(req: NextRequest) {
         carruerNum: data.carruerNum,
         donationCode: data.donationCode,
 
-        rentalRequested: data.rentalRequested ?? false,
-        rentalAmount: data.rentalAmount ?? 0,
+        rentalRequested,
+        rentalAmount,
 
-        fieldValues: (data.fieldValues ?? {}) as Prisma.InputJsonValue,
+        fieldValues: { ...data.fieldValues, ...orderer.differences } as Prisma.InputJsonValue,
 
         attendees: {
           create: data.attendees.map((a, i) => ({
@@ -122,6 +125,6 @@ export async function POST(req: NextRequest) {
     }
     const msg = err instanceof Error ? err.message : 'Unknown error';
     console.error('[CreateMusicOrder]', msg);
-    return NextResponse.json({ success: false, error: msg }, { status: 500 });
+    return NextResponse.json({ success: false, error: '建立訂單失敗，請稍後再試' }, { status: 500 });
   }
 }

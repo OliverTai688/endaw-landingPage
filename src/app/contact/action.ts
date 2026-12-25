@@ -1,6 +1,6 @@
 "use server";
 
-import nodemailer from "nodemailer";
+import { MAIL_NOT_CONFIGURED, escapeHtml, getMailer } from "@/lib/mailer";
 import { redis } from "@/lib/ratelimit";
 
 /**
@@ -61,27 +61,24 @@ export async function sendContactEmail(formData: FormData) {
   }
 
   // 5. Daily Quota Enforcement
-  const today = new Date().toISOString().split("T")[0];
-  const quotaKey = `quota:contact:${today}`;
-  const currentCount = await redis.incr(quotaKey);
+  if (redis) {
+    const today = new Date().toISOString().split("T")[0];
+    const quotaKey = `quota:contact:${today}`;
+    const currentCount = await redis.incr(quotaKey);
 
-  if (currentCount === 1) {
-    await redis.expire(quotaKey, 60 * 60 * 24); // 24h
-  }
+    if (currentCount === 1) {
+      await redis.expire(quotaKey, 60 * 60 * 24); // 24h
+    }
 
-  if (currentCount > DAILY_QUOTA_LIMIT) {
-    console.error("Daily email quota exceeded");
-    return { success: false, error: "Service temporarily unavailable. Please try again tomorrow." };
+    if (currentCount > DAILY_QUOTA_LIMIT) {
+      console.error("Daily email quota exceeded");
+      return { success: false, error: "Service temporarily unavailable. Please try again tomorrow." };
+    }
   }
 
   try {
-    const transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: {
-        user: process.env.GMAIL_USER,
-        pass: process.env.GMAIL_APP_PASSWORD,
-      },
-    });
+    const transporter = getMailer();
+    if (!transporter) throw new Error(MAIL_NOT_CONFIGURED);
 
     await transporter.sendMail({
       from: `"ENDAW Contact" <${process.env.GMAIL_USER}>`,
@@ -89,10 +86,10 @@ export async function sendContactEmail(formData: FormData) {
       subject: `New Contact Form Message from ${name}`,
       html: `
         <h2>New Contact Message</h2>
-        <p><strong>Name:</strong> ${name}</p>
-        <p><strong>Email:</strong> ${email}</p>
+        <p><strong>Name:</strong> ${escapeHtml(name)}</p>
+        <p><strong>Email:</strong> ${escapeHtml(email)}</p>
         <p><strong>Message:</strong></p>
-        <p>${message.replace(/\n/g, "<br>")}</p>
+        <p>${escapeHtml(message).replace(/\n/g, "<br>")}</p>
         <br/>
         <hr/>
         <small>Security Info: Entropy: ${message.length > 50 ? getEntropy(message).toFixed(2) : "N/A"}</small><br/>

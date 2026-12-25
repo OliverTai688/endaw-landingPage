@@ -32,9 +32,10 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json({ success: true, data: workshops });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error('[workshops]', error);
     return NextResponse.json(
-      { success: false, error: error.message },
+      { success: false, error: '讀取失敗，請稍後再試' },
       { status: 500 }
     );
   }

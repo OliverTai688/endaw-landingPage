@@ -5,20 +5,12 @@ import { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link"; // ⬅️ 新增
 import { motion, AnimatePresence } from "framer-motion";
+import { useAdminHint } from "@/lib/admin-hint";
 
 export default function Navbar() {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [isInternal, setIsInternal] = useState(false);
-
-  useEffect(() => {
-    const checkAuth = () => {
-      const cookies = document.cookie.split('; ');
-      const authCookie = cookies.find(row => row.startsWith('internal_access='));
-      setIsInternal(!!authCookie && authCookie.split('=')[1] === 'true');
-    };
-    checkAuth();
-  }, []);
+  const isInternal = useAdminHint();
 
   const menuItems = [
     { name: "Home", href: "/home" },

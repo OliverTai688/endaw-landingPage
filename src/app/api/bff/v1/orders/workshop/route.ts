@@ -3,7 +3,7 @@
  *
  * Creates a workshop (or music) order from the multi-step checkout form.
  * Steps:
- *  1. Upsert Customer by email
+ *  1. Find or create Customer by email
  *  2. Create Order with B2B/B2C + invoice + fieldValues
  *  3. Create Attendee records
  * Returns { orderId } for the client to redirect to ECPay payment.
@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
+import { findOrCreateOrderer } from '@/lib/orderer';
 import { OrderStatus, PaymentStatus, OrderType, Prisma } from '@prisma/client';
 
 const AttendeeSchema = z.object({
@@ -75,12 +76,8 @@ export async function POST(req: NextRequest) {
     const subtotal = unitPrice * quantity;
     const totalAmount = subtotal;
 
-    // 2. Upsert customer by email
-    const customer = await prisma.customer.upsert({
-      where: { email: data.email },
-      update: { name: data.name, phone: data.phone },
-      create: { name: data.name, email: data.email, phone: data.phone },
-    });
+    // 2. Find or create the customer by email (never overwrites an existing one)
+    const orderer = await findOrCreateOrderer(data);
 
     // 3. Create order + attendees atomically
     const orderType =
@@ -92,7 +89,7 @@ export async function POST(req: NextRequest) {
         orderType,
         status: OrderStatus.PENDING_PAYMENT,
         paymentStatus: PaymentStatus.PENDING,
-        customerId: customer.id,
+        customerId: orderer.customerId,
         workshopId: orderType === OrderType.WORKSHOP ? data.contentId : undefined,
         musicPackageId: orderType === OrderType.MUSIC ? data.contentId : undefined,
         currency: 'TWD',
@@ -110,7 +107,7 @@ export async function POST(req: NextRequest) {
         carruerNum: data.carruerNum,
         donationCode: data.donationCode,
 
-        fieldValues: (data.fieldValues ?? {}) as Prisma.InputJsonValue,
+        fieldValues: { ...data.fieldValues, ...orderer.differences } as Prisma.InputJsonValue,
 
         attendees: {
           create: data.attendees.map((a, i) => ({
@@ -134,6 +131,6 @@ export async function POST(req: NextRequest) {
     }
     const msg = err instanceof Error ? err.message : 'Unknown error';
     console.error('[CreateWorkshopOrder]', msg);
-    return NextResponse.json({ success: false, error: msg }, { status: 500 });
+    return NextResponse.json({ success: false, error: '建立訂單失敗，請稍後再試' }, { status: 500 });
   }
 }
