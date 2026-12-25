@@ -96,6 +96,15 @@ describe('工作坊報名到付款', () => {
     assert.equal((await post('/api/payments/ecpay/create', { orderId })).status, 409);
   });
 
+  test('付完款，綠界把客人送回來（跨網站 POST）看得到結果頁', async () => {
+    const res = await request(site.origin, 'POST', '/payment/result', {
+      body: `RtnCode=1&MerchantTradeNo=${tradeNo}`,
+      // 跟瀏覽器送出表單時一模一樣（不帶 charset）
+      headers: { Origin: 'https://payment.ecpay.example', 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+    assert.equal(res.status, 200);
+  });
+
   test('查詢只說付了沒，不帶訂單、金額或人的資料', async () => {
     const body = await (await post('/api/payments/ecpay/query', { merchantTradeNo: tradeNo })).json();
     assert.deepEqual(body, { success: true, data: { merchantTradeNo: tradeNo, paymentStatus: 'COMPLETED' } });
