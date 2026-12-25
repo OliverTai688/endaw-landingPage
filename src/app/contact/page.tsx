@@ -14,7 +14,10 @@ export default function ContactPage() {
   async function handleSubmit(formData: FormData) {
     setStatus("loading");
 
-    const res = await sendContactEmail(formData);
+    const res = await sendContactEmail(formData).catch(() => ({
+      success: false,
+      error: "Your message was not sent. Please try again later, or contact us by phone or email.",
+    }));
 
     if (res.success) {
       setStatus("success");
