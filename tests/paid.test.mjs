@@ -1,6 +1,7 @@
-/** 付完款之後：同一筆付款來幾則通知，結果都一樣。 */
+/** 付完款之後：確認信寄得出去而且只寄一次，付款結果不會被弄亂，時間是台灣時間。 */
 import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { TEST_PASSWORD, notify, openDb, request, resetData, startServer, withMailbox } from './helpers.mjs';
 import { openMailbox } from './mailbox.mjs';
 
@@ -15,6 +16,9 @@ async function until(check, ms = 8000) {
   for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(50)) if (await check()) return true;
   return false;
 }
+const logs = (orderId) =>
+  rows('select "toEmail", status, error from "EmailLog" where "orderId"=$1 order by "toEmail"', [orderId]);
+
 /** 三個人報名（訂購人自己也填了信箱），走到付款這一步 */
 async function readyToPay(kind = 'workshop', what = { contentId: 'ws-open' }) {
   const post = async (path, json) => (await request(site.origin, 'POST', path, { json })).json();
@@ -41,6 +45,59 @@ before(async () => {
 });
 after(async () => { await site?.stop(); await mailbox?.close(); await db?.end(); });
 beforeEach(() => mailbox.clear());
+
+describe('確認信', () => {
+  test('綠界馬上收到回應；回應之後程式就算被停住，信也已經寄完', async () => {
+    const { orderId, notice } = await readyToPay();
+    mailbox.delay = 1500;
+    const started = Date.now();
+    assert.equal(await notify(site.origin, notice, { 'x-test-freeze': '1' }), '1|OK');
+    assert.ok(Date.now() - started < 1200, '綠界要等到信寄完才收到回應');
+
+    const frozen = () => execFileSync('ps', ['-o', 'state=', '-p', String(site.pid)]).toString().startsWith('T');
+    assert.ok(await until(frozen), '程式沒有停下來');
+    const sent = mailbox.to();
+    const written = await logs(orderId);
+    process.kill(site.pid, 'SIGCONT');
+    assert.deepEqual(sent, [...GUESTS].sort());
+    assert.deepEqual(written.map((l) => l.status), ['SENT', 'SENT', 'SENT']);
+  });
+
+  test('信裡有課程、訂單編號、金額', async () => {
+    const { orderId, notice } = await readyToPay();
+    await notify(site.origin, notice);
+    assert.ok(await until(() => mailbox.mails.length === 3));
+    const [{ orderNumber }] = await rows('select "orderNumber" from "Order" where id=$1', [orderId]);
+    const { raw } = mailbox.mails.find((m) => m.to === GUESTS[0]);
+    for (const word of ['測試工作坊 ws-open', orderNumber, 'NT$ 3,600', '測試客人乙']) assert.ok(raw.includes(word), word);
+  });
+
+  test('有一封退信：付款照樣完成，其他人收得到，紀錄看得到原因', async () => {
+    const { orderId, notice } = await readyToPay();
+    mailbox.reject.add('friend-1@example.test');
+    assert.equal(await notify(site.origin, notice), '1|OK');
+    assert.ok(await until(async () => (await logs(orderId)).length === 3));
+    const byMail = Object.fromEntries((await logs(orderId)).map((l) => [l.toEmail, l]));
+    assert.equal(byMail['friend-1@example.test'].status, 'FAILED');
+    assert.match(byMail['friend-1@example.test'].error, /550/);
+    assert.equal(byMail['friend-2@example.test'].status, 'SENT');
+    assert.equal(byMail[GUESTS[0]].status, 'SENT');
+    assert.deepEqual(await paid(orderId), PAID);
+  });
+
+  test('連信的範本都讀不到：付款照樣完成，每個收件人都留下失敗紀錄', async () => {
+    const { orderId, notice } = await readyToPay();
+    await db.query('alter table "EmailTemplate" rename to "EmailTemplate_away"');
+    try {
+      assert.equal(await notify(site.origin, notice), '1|OK');
+      await until(async () => (await logs(orderId)).length === 3, 4000);
+    } finally {
+      await db.query('alter table "EmailTemplate_away" rename to "EmailTemplate"');
+    }
+    assert.deepEqual((await logs(orderId)).map((l) => [l.toEmail, l.status]), [...GUESTS].sort().map((g) => [g, 'FAILED']));
+    assert.deepEqual(await paid(orderId), PAID);
+  });
+});
 
 describe('同一筆付款來很多則通知', () => {
   test('同一瞬間來 8 則：都回 1|OK，每個人只收到一封', async () => {
