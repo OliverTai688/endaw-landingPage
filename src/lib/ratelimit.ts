@@ -60,62 +60,76 @@ export function clientIp(headers: Headers): string {
     );
 }
 
-// ── 後台登入：同一來源 15 分鐘 5 次 ─────────────────────────────
+// ── 固定時間內最多幾次 ──────────────────────────────────────────
 
-const LOGIN_LIMIT = 5;
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MEMORY_MAX_KEYS = 5000;
 
-const loginRateLimit = redis
-    ? new Ratelimit({
-        redis,
-        limiter: Ratelimit.fixedWindow(LOGIN_LIMIT, "15 m"),
-        prefix: "ratelimit:admin-login",
-    })
-    : null;
-
-const attempts = new Map<string, { count: number; reset: number }>();
-
-function takeFromMemory(ip: string, now: number) {
-    const current = attempts.get(ip);
-    if (current && current.reset > now) {
-        current.count += 1;
-        return { allowed: current.count <= LOGIN_LIMIT, reset: current.reset };
-    }
-    if (attempts.size >= MEMORY_MAX_KEYS) {
-        for (const [key, value] of attempts) if (value.reset <= now) attempts.delete(key);
-        if (attempts.size >= MEMORY_MAX_KEYS) attempts.delete(attempts.keys().next().value!);
-    }
-    const reset = now + LOGIN_WINDOW_MS;
-    attempts.set(ip, { count: 1, reset });
-    return { allowed: true, reset };
+export interface Allowance {
+    allowed: boolean;
+    retryAfterSeconds: number;
 }
 
 /**
- * 先記一次再比對密碼，這樣同時送很多次也鑽不過去。
+ * 同一來源在一段時間內最多幾次。
  * 記憶體那一份永遠都算，Upstash 沒設定或剛好連不上時就靠它。
  */
-export async function takeLoginAttempt(ip: string): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
-    const now = Date.now();
-    const local = takeFromMemory(ip, now);
-    let { allowed, reset } = local;
-    if (allowed && loginRateLimit) {
-        try {
-            const remote = await loginRateLimit.limit(ip);
-            if (!remote.success) ({ allowed, reset } = { allowed: false, reset: remote.reset });
-        } catch (error) {
-            console.error("Admin login rate limit unavailable:", error instanceof Error ? error.message : error);
+function createLimit(name: string, limit: number, minutes: number) {
+    const hits = new Map<string, { count: number; reset: number }>();
+    const remote = redis
+        ? new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(limit, `${minutes} m`), prefix: `ratelimit:${name}` })
+        : null;
+    const unavailable = (error: unknown) =>
+        console.error(`Rate limit ${name} unavailable:`, error instanceof Error ? error.message : error);
+
+    function takeFromMemory(key: string, now: number) {
+        const current = hits.get(key);
+        if (current && current.reset > now) {
+            current.count += 1;
+            return { allowed: current.count <= limit, reset: current.reset };
         }
+        if (hits.size >= MEMORY_MAX_KEYS) {
+            for (const [other, value] of hits) if (value.reset <= now) hits.delete(other);
+            if (hits.size >= MEMORY_MAX_KEYS) hits.delete(hits.keys().next().value!);
+        }
+        const reset = now + minutes * 60 * 1000;
+        hits.set(key, { count: 1, reset });
+        return { allowed: true, reset };
     }
-    return { allowed, retryAfterSeconds: Math.max(1, Math.ceil((reset - now) / 1000)) };
+
+    return {
+        async take(key: string): Promise<Allowance> {
+            const now = Date.now();
+            let { allowed, reset } = takeFromMemory(key, now);
+            if (allowed && remote) {
+                try {
+                    const answer = await remote.limit(key);
+                    if (!answer.success) ({ allowed, reset } = { allowed: false, reset: answer.reset });
+                } catch (error) {
+                    unavailable(error);
+                }
+            }
+            return { allowed, retryAfterSeconds: Math.max(1, Math.ceil((reset - now) / 1000)) };
+        },
+        async clear(key: string): Promise<void> {
+            hits.delete(key);
+            try {
+                await remote?.resetUsedTokens(key);
+            } catch (error) {
+                unavailable(error);
+            }
+        },
+    };
 }
 
+const loginLimit = createLimit("admin-login", 5, 15);
+
+/** 後台登入：先記一次再比對密碼，這樣同時送很多次也鑽不過去。 */
+export const takeLoginAttempt = (ip: string) => loginLimit.take(ip);
 /** 登入成功後，之前打錯的次數不算 */
-export async function clearLoginAttempts(ip: string): Promise<void> {
-    attempts.delete(ip);
-    try {
-        await loginRateLimit?.resetUsedTokens(ip);
-    } catch (error) {
-        console.error("Admin login rate limit unavailable:", error instanceof Error ? error.message : error);
-    }
-}
+export const clearLoginAttempts = (ip: string) => loginLimit.clear(ip);
+
+/** 整間學校、公司會共用一個來源，一個班同時報名也要過得去，所以數字放很寬 */
+export const checkoutLimits = {
+    order: createLimit("order", 120, 10),
+    payment: createLimit("payment", 240, 10),
+};

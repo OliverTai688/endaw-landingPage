@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
+import { refuseIfTooMany } from '@/lib/checkout-limit';
 import {
   buildCheckoutForm,
   buildInvoiceParams,
@@ -23,6 +24,9 @@ const CreatePaymentSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  const refused = await refuseIfTooMany(request, 'payment');
+  if (refused) return refused;
+
   try {
     const body = await request.json();
     const { orderId } = CreatePaymentSchema.parse(body);
