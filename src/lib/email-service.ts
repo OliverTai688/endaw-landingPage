@@ -158,6 +158,8 @@ async function deliver(params: {
   toName: string;
   vars: Record<string, string>;
   htmlKeys?: string[];
+  /** 過了這個時間就不寄了，只留紀錄 */
+  deadline: number;
 }) {
   const { type, vars } = params;
   let subject = renderWithConditionals(DEFAULT_TEMPLATES[type].subject, vars);
@@ -170,6 +172,7 @@ async function deliver(params: {
 
     const transporter = getMailer();
     if (!transporter) throw new Error(MAIL_NOT_CONFIGURED);
+    if (Date.now() > params.deadline) throw new Error('信箱服務太久沒有反應，這一封沒有寄');
     await transporter.sendMail({
       from: `"ENDAW" <${process.env.GMAIL_USER}>`,
       to: params.to,
@@ -209,7 +212,7 @@ interface OrderEmailPayload {
 
 // ─── Send orderer confirmation ────────────────────────────────────────────────
 
-async function sendOrdererConfirmation(payload: OrderEmailPayload) {
+async function sendOrdererConfirmation(payload: OrderEmailPayload, deadline: number) {
   // Build attendee list HTML
   const attendeeListHtml = payload.attendees
     .map(
@@ -238,6 +241,7 @@ async function sendOrdererConfirmation(payload: OrderEmailPayload) {
     toName: payload.ordererName,
     vars,
     htmlKeys: ['attendeeList'],
+    deadline,
   });
 }
 
@@ -246,7 +250,7 @@ async function sendOrdererConfirmation(payload: OrderEmailPayload) {
 /** 一次寄幾封：人多時不會排太久，也不會同時開太多連線 */
 const ATTENDEE_BATCH = 5;
 
-async function sendAttendeeConfirmations(payload: OrderEmailPayload) {
+async function sendAttendeeConfirmations(payload: OrderEmailPayload, deadline: number) {
   const attendees = payload.attendees.filter((a) => a.email && a.email !== payload.ordererEmail);
 
   for (let i = 0; i < attendees.length; i += ATTENDEE_BATCH) {
@@ -257,6 +261,7 @@ async function sendAttendeeConfirmations(payload: OrderEmailPayload) {
           type: EmailTemplateType.ORDER_CONFIRMATION_ATTENDEE,
           to: attendee.email!,
           toName: attendee.name,
+          deadline,
           vars: {
             attendeeName: attendee.name,
             ordererName: payload.ordererName,
@@ -329,5 +334,7 @@ export async function sendPaidOrderEmails(orderId: string) {
     });
     return;
   }
-  await Promise.all([sendOrdererConfirmation(payload), sendAttendeeConfirmations(payload)]);
+  // 呼叫的地方最多跑 60 秒：留時間把沒寄到的也記下來
+  const deadline = Date.now() + 35_000;
+  await Promise.all([sendOrdererConfirmation(payload, deadline), sendAttendeeConfirmations(payload, deadline)]);
 }
