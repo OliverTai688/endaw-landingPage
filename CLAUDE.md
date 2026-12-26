@@ -23,7 +23,10 @@ npx prisma migrate dev # Create/apply migrations in development
 npx prisma db push    # Push schema to DB without migration (prototyping)
 ```
 
-No test framework is configured.
+**Tests**（`node --test`，會清空資料庫，只准用本機、名稱以 `endaw_` 開頭的；步驟在 README）：
+```bash
+pnpm build && pnpm test
+```
 
 ## Architecture
 
@@ -38,9 +41,15 @@ The codebase follows **Clean Architecture** with a repository pattern:
 
 **API routes** (`src/app/api/`): RESTful CRUD at `/api/content` (GET/POST/PUT/PATCH/DELETE). File upload at `/api/upload`. Write operations require cookie-based auth.
 
-**Auth**: Simple cookie-based (`internal_access=true`, 24h expiry). Login at `/internal-access`, protects `/admin` routes. Auth helper in `src/lib/auth-server.ts`.
+**Auth**（後台登入）：
+- 登入頁 `/internal-access`，送到 `POST /api/admin/login`。密碼只在伺服器比對，唯一來源是環境變數 `ADMIN_PASSWORD`（至少 16 個字）；沒設定或太短，後台整個關著（登入回 503）。
+- 登入成功發 `endaw_admin`：有簽章、12 小時過期、HttpOnly、SameSite=Lax、正式環境 Secure。簽章的鑰匙從密碼推導，換密碼等於所有人登出。`endaw_admin_hint` 只給畫面決定要不要顯示後台入口，不代表權限。簽和驗都在 `src/lib/admin-session.ts`。
+- 同一來源 15 分鐘最多試 5 次（`src/lib/ratelimit.ts`）。
+- 兩道檢查：`src/proxy.ts` 先擋 `/admin` 和後台介面；每一支後台介面的第一行再叫 `requireAdmin`（`src/lib/auth-server.ts`），沒登入回 401，改資料但來源不是自己的網站回 403。新增介面要在 `tests/endpoints.mjs` 登記，不然測試會失敗。
 
-**Middleware** (`src/middleware.ts`): Rate limiting (Upstash Redis, 5 req/10min) and CSRF protection on `/contact`.
+**Proxy** (`src/proxy.ts`): 上面的後台檢查，加上 `/contact` 的次數限制（同一來源 10 分鐘 5 次）和來源檢查。
+
+**Payment** (`src/app/api/payments/ecpay/`): 付款狀態只看綠界送到 `callback` 的通知。同一筆付款只有一則通知能把它變成已付，也只有那一則會寄確認信；信用 `after()` 在回應之後寄，每個收件人在 `EmailLog` 留一筆。綠界的時間是台灣時間，用 `parseECPayDate` 讀；畫面上的時間用 `src/lib/datetime.ts`。報名和付款的次數限制在 `src/lib/checkout-limit.ts`。
 
 **Contact form** (`src/app/contact/action.ts`): Server Action with multi-layer spam protection — honeypot field, Shannon entropy check, keyword blacklist, daily quota (100/day). Sends email via Nodemailer/Gmail SMTP.
 
@@ -57,7 +66,8 @@ DATABASE_URL                      # PostgreSQL connection string
 NEXT_PUBLIC_DATABASE_URL          # Client-side DB availability check
 UPSTASH_REDIS_KV_REST_API_URL    # Rate limiting
 UPSTASH_REDIS_KV_REST_API_TOKEN  # Rate limiting
-GMAIL_USER                        # Contact form sender
+ADMIN_PASSWORD                    # 後台密碼，至少 16 個字
+GMAIL_USER                        # Contact form / order confirmation sender
 GMAIL_APP_PASSWORD                # Gmail app-specific password
 CONTACT_RECEIVER_EMAIL            # Contact form recipient
 ```
