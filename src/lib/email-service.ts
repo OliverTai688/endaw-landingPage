@@ -281,8 +281,15 @@ async function loadPayload(orderId: string): Promise<OrderEmailPayload> {
     },
   });
 
+  // 課程名稱跟客人在結帳頁看到的一樣
   let title = '課程';
-  if (order.workshopId) {
+  if (order.musicPackageId) {
+    const pkg = await prisma.musicPackage.findUnique({
+      where: { id: order.musicPackageId },
+      select: { name: true, level: { select: { name: true, instrument: { select: { name: true } } } } },
+    });
+    if (pkg) title = `${pkg.level.instrument.name} ${pkg.level.name} — ${pkg.name}`;
+  } else if (order.workshopId) {
     const content = await prisma.content.findUnique({
       where: { id: order.workshopId },
       select: { title: true },

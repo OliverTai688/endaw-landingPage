@@ -72,6 +72,13 @@ describe('確認信', () => {
     for (const word of ['測試工作坊 ws-open', orderNumber, 'NT$ 3,600', '測試客人乙']) assert.ok(raw.includes(word), word);
   });
 
+  test('音樂課程的信寫得出報的是哪一個方案，跟結帳頁同一個名字', async () => {
+    const { notice } = await readyToPay('music', { packageId: 'pkg-open-inst-1' });
+    await notify(site.origin, notice);
+    assert.ok(await until(() => mailbox.mails.length === 3));
+    for (const { raw } of mailbox.mails) assert.ok(raw.includes('<strong>測試樂器 inst-1 入門 — open 方案</strong>'), raw);
+  });
+
   test('有一封退信：付款照樣完成，其他人收得到，紀錄看得到原因', async () => {
     const { orderId, notice } = await readyToPay();
     mailbox.reject.add('friend-1@example.test');
