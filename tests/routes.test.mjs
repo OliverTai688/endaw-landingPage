@@ -12,7 +12,7 @@ import { ADMIN, PUBLIC } from './endpoints.mjs';
 import { PNG, ROOT } from './helpers.mjs';
 import * as session from '../src/lib/admin-session.ts';
 import { detectImageType } from '../src/lib/image-type.ts';
-import { formatTaipeiTime, todayInTaipei } from '../src/lib/datetime.ts';
+import { formatTaipeiTime, fromTaipeiInput, toTaipeiInput, todayInTaipei } from '../src/lib/datetime.ts';
 import { cleanHref, cleanSrc } from '../src/lib/rich-text-rules.ts';
 
 const API = path.join(ROOT, 'src/app/api');
@@ -72,7 +72,10 @@ describe('小工具', () => {
         process.env.TZ = zone;
         assert.equal(formatTaipeiTime('2026-12-31T16:00:15.000Z'), '2027/1/1 00:00:15', zone);
         assert.equal(todayInTaipei(new Date('2026-12-31T16:00:15.000Z')), '2027-01-01', zone);
+        assert.equal(toTaipeiInput('2027-03-06T06:00:00.000Z'), '2027-03-06T14:00', zone);
+        assert.equal(fromTaipeiInput('2027-03-06T14:00'), '2027-03-06T06:00:00.000Z', zone);
       }
+      assert.deepEqual([toTaipeiInput(null), toTaipeiInput('不是時間'), fromTaipeiInput('')], ['', '', null]);
     } finally {
       if (original === undefined) delete process.env.TZ;
       else process.env.TZ = original;

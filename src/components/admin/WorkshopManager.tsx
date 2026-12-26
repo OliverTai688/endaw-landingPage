@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { PublishStatus } from '@prisma/client';
 import { DBStatusBadge } from './DBStatusBadge';
+import { formatTaipeiDate, fromTaipeiInput, toTaipeiInput } from '@/lib/datetime';
 import { ImageUploadField } from './ImageUploadField';
 
 // ── Types ──────────────────────────────────────────────
@@ -130,12 +131,12 @@ export function WorkshopManager() {
             tags: (w.tags || []).join(', '),
             status: w.status,
             instructor: meta.instructor || { name: '', bio: '', avatar: '' },
-            scheduleDate: meta.schedule?.date ? meta.schedule.date.substring(0, 16) : '',
+            scheduleDate: toTaipeiInput(meta.schedule?.date),
             scheduleLocation: meta.schedule?.location || w.workshop?.location || '',
             scheduleDuration: meta.schedule?.duration || w.workshop?.duration || '',
             capacityTotal: meta.capacity?.total || w.workshop?.totalCap || 0,
             capacityRemaining: meta.capacity?.remaining || w.workshop?.remCap || 0,
-            registrationDeadline: meta.registrationDeadline ? meta.registrationDeadline.substring(0, 16) : '',
+            registrationDeadline: toTaipeiInput(meta.registrationDeadline),
             attendanceRules: meta.policies?.attendanceRules || '',
             refundPolicy: meta.policies?.refundPolicy || '',
             seoTitle: meta.seo?.title || '',
@@ -180,7 +181,7 @@ export function WorkshopManager() {
             const metadata = {
                 instructor: form.instructor,
                 schedule: {
-                    date: form.scheduleDate ? new Date(form.scheduleDate).toISOString() : null,
+                    date: fromTaipeiInput(form.scheduleDate),
                     location: form.scheduleLocation,
                     duration: form.scheduleDuration,
                 },
@@ -188,7 +189,7 @@ export function WorkshopManager() {
                     total: Number(form.capacityTotal) || 0,
                     remaining: Number(form.capacityRemaining) || 0,
                 },
-                registrationDeadline: form.registrationDeadline ? new Date(form.registrationDeadline).toISOString() : null,
+                registrationDeadline: fromTaipeiInput(form.registrationDeadline),
                 policies: {
                     attendanceRules: form.attendanceRules,
                     refundPolicy: form.refundPolicy,
@@ -336,7 +337,7 @@ export function WorkshopManager() {
                                                 {meta.schedule?.date && (
                                                     <span className="flex items-center gap-1">
                                                         <Calendar size={12} />
-                                                        {new Date(meta.schedule.date).toLocaleDateString('zh-TW')}
+                                                        {formatTaipeiDate(meta.schedule.date)}
                                                     </span>
                                                 )}
                                                 {(meta.schedule?.location || w.workshop?.location) && (
