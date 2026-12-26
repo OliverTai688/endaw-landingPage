@@ -147,7 +147,9 @@ export function WorkshopManager() {
 
     const handleDelete = async (id: string) => {
         if (!confirm('確定要刪除此工作坊嗎？此操作無法還原。')) return;
-        await fetch(`/api/bff/v1/admin/workshops?id=${id}`, { method: 'DELETE' });
+        const res = await fetch(`/api/bff/v1/admin/workshops?id=${id}`, { method: 'DELETE' });
+        const json = await res.json().catch(() => null);
+        if (!json?.success) alert('沒有刪除：' + (json?.error || '請稍後再試'));
         fetchWorkshops();
     };
 
@@ -211,16 +213,25 @@ export function WorkshopManager() {
             };
 
             const method = editingId ? 'PUT' : 'POST';
-            await fetch('/api/bff/v1/admin/workshops', {
+            const res = await fetch('/api/bff/v1/admin/workshops', {
                 method,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
             });
+            const json = await res.json();
+            if (!json.success) {
+                // 視窗留著，剛剛填的字都還在
+                alert('沒有存成功：' + (json.error || '請稍後再試'));
+                return;
+            }
 
             setIsModalOpen(false);
             setForm(emptyForm);
             setEditingId(null);
             fetchWorkshops();
+        } catch (error) {
+            console.error(error);
+            alert('沒有存成功：網路連線發生錯誤');
         } finally {
             setIsSaving(false);
         }
