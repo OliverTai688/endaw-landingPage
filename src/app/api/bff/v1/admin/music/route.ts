@@ -12,9 +12,29 @@ const includeAll = {
   faqs: { orderBy: { sortOrder: 'asc' as const } },
 };
 
+/** 編輯畫面送來的樣子 */
+interface PackageInput extends Partial<Omit<Prisma.MusicPackageUncheckedCreateInput, 'id' | 'levelId'>> {
+  id?: string;
+  name: string;
+}
+interface LevelInput {
+  id?: string;
+  name: string;
+  packages?: PackageInput[];
+}
+interface FaqInput {
+  id?: string;
+  question: string;
+  answer: string;
+}
+interface InstrumentInput extends Omit<Prisma.MusicInstrumentUncheckedCreateInput, 'levels' | 'faqs'> {
+  levels?: LevelInput[];
+  faqs?: FaqInput[];
+}
+
 const TRANSACTION = { maxWait: 10_000, timeout: 30_000 };
 
-function instrumentData(body: any) {
+function instrumentData(body: InstrumentInput) {
   return {
     name: body.name,
     nameEn: body.nameEn,
@@ -29,7 +49,7 @@ function instrumentData(body: any) {
   };
 }
 
-function packageData(pkg: any) {
+function packageData(pkg: PackageInput) {
   return {
     name: pkg.name,
     lessonCount: pkg.lessonCount || 1,
@@ -70,7 +90,7 @@ async function refuseIfEnrolled(tx: Prisma.TransactionClient, packages: { id: st
  * 照編輯畫面送來的樣子更新等級和方案。
  * 有編號的更新原本那一筆（學員和訂單才認得到），沒有編號的新增，沒送來的刪掉。
  */
-async function syncLevels(tx: Prisma.TransactionClient, instrumentId: string, levels: any[]) {
+async function syncLevels(tx: Prisma.TransactionClient, instrumentId: string, levels: LevelInput[]) {
   const current = await tx.musicLevel.findMany({
     where: { instrumentId },
     select: { id: true, packages: { select: { id: true, name: true } } },
@@ -83,14 +103,14 @@ async function syncLevels(tx: Prisma.TransactionClient, instrumentId: string, le
   const keptPackages = new Set<string>();
   for (const [sortOrder, level] of levels.entries()) {
     const data = { name: level.name, sortOrder };
-    const { id: levelId } = levelIds.has(level.id)
+    const { id: levelId } = level.id && levelIds.has(level.id)
       ? await tx.musicLevel.update({ where: { id: level.id }, data })
       : await tx.musicLevel.create({ data: { ...data, instrumentId } });
     keptLevels.add(levelId);
 
     for (const pkg of level.packages || []) {
       const pkgData = { ...packageData(pkg), levelId };
-      const { id } = packageIds.has(pkg.id)
+      const { id } = pkg.id && packageIds.has(pkg.id)
         ? await tx.musicPackage.update({ where: { id: pkg.id }, data: pkgData })
         : await tx.musicPackage.create({ data: pkgData });
       keptPackages.add(id);
@@ -103,14 +123,14 @@ async function syncLevels(tx: Prisma.TransactionClient, instrumentId: string, le
   await tx.musicLevel.deleteMany({ where: { instrumentId, id: { notIn: [...keptLevels] } } });
 }
 
-async function syncFaqs(tx: Prisma.TransactionClient, instrumentId: string, faqs: any[]) {
+async function syncFaqs(tx: Prisma.TransactionClient, instrumentId: string, faqs: FaqInput[]) {
   const current = new Set(
     (await tx.musicFAQ.findMany({ where: { instrumentId }, select: { id: true } })).map((faq) => faq.id)
   );
   const kept: string[] = [];
   for (const [sortOrder, faq] of faqs.entries()) {
     const data = { question: faq.question, answer: faq.answer, sortOrder };
-    const { id } = current.has(faq.id)
+    const { id } = faq.id && current.has(faq.id)
       ? await tx.musicFAQ.update({ where: { id: faq.id }, data })
       : await tx.musicFAQ.create({ data: { ...data, instrumentId } });
     kept.push(id);
@@ -138,21 +158,21 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
 
   try {
-    const body = await req.json();
+    const body: InstrumentInput = await req.json();
     const { levels, faqs } = body;
 
     const instrument = await prisma.musicInstrument.create({
       data: {
         ...instrumentData(body),
         levels: {
-          create: (levels || []).map((level: any, li: number) => ({
+          create: (levels || []).map((level, li) => ({
             name: level.name,
             sortOrder: li,
             packages: { create: (level.packages || []).map(packageData) },
           })),
         },
         faqs: {
-          create: (faqs || []).map((faq: any, fi: number) => ({
+          create: (faqs || []).map((faq, fi) => ({
             question: faq.question,
             answer: faq.answer,
             sortOrder: fi,
@@ -173,7 +193,7 @@ export async function PUT(req: NextRequest) {
   if (denied) return denied;
 
   try {
-    const body = await req.json();
+    const body: InstrumentInput = await req.json();
     const { id, levels, faqs } = body;
 
     if (!id) {

@@ -61,7 +61,8 @@ describe('樂器（pkg-open-inst-1 已經有學員報名）', () => {
   });
 
   test('沒送來的部分不動', async () => {
-    const { levels, faqs: _, ...inst } = await load('music', 'inst-1');
+    const { levels, ...inst } = await load('music', 'inst-1');
+    delete inst.faqs;
     assert.equal((await api('PUT', 'music', { ...inst, name: '只改名字' })).status, 200);
     assert.equal((await faqs()).length, 2);
     assert.equal((await load('music', 'inst-1')).levels[0].packages.length, levels[0].packages.length);

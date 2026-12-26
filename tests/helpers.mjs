@@ -91,7 +91,7 @@ export async function startServer(env = {}, port = PORT) {
 
 /** 寄信設好的網站：信都到假信箱，伺服器時區跟線上一樣是 UTC */
 export const withMailbox = (mailbox, env = {}) => ({
-  NODE_OPTIONS: `--require=${path.join(ROOT, 'tests/serverless.cjs')}`,
+  NODE_OPTIONS: `--import=${new URL('./serverless.mjs', import.meta.url)}`,
   TEST_MAILBOX_PORT: String(mailbox.port),
   GMAIL_USER: 'shop@example.test',
   GMAIL_APP_PASSWORD: 'not-a-real-password',

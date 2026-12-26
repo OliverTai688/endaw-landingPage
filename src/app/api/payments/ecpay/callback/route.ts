@@ -40,7 +40,7 @@ const err = () =>
   });
 
 export async function POST(request: NextRequest) {
-  let rawBody: Record<string, string> = {};
+  const rawBody: Record<string, string> = {};
 
   try {
     // ── 1. Parse application/x-www-form-urlencoded ──────────────────────────
