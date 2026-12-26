@@ -12,6 +12,7 @@ import { ADMIN, PUBLIC } from './endpoints.mjs';
 import { PNG, ROOT } from './helpers.mjs';
 import * as session from '../src/lib/admin-session.ts';
 import { detectImageType } from '../src/lib/image-type.ts';
+import { formatTaipeiTime, fromTaipeiInput, toTaipeiInput, todayInTaipei } from '../src/lib/datetime.ts';
 import { cleanHref, cleanSrc } from '../src/lib/rich-text-rules.ts';
 
 const API = path.join(ROOT, 'src/app/api');
@@ -61,6 +62,23 @@ describe('小工具', () => {
     assert.equal(session.verifySessionToken(session.createSessionToken(a, now + 3600_000), a, now), false);
     for (const bad of ['', 'true', `${token}0`, token.toUpperCase(), token.replace('v1', 'v2')]) {
       assert.equal(session.verifySessionToken(bad, a, now), false);
+    }
+  });
+
+  test('時間照台灣，跟這台電腦在哪個時區無關', () => {
+    const original = process.env.TZ;
+    try {
+      for (const zone of ['UTC', 'Asia/Taipei', 'America/Los_Angeles']) {
+        process.env.TZ = zone;
+        assert.equal(formatTaipeiTime('2026-12-31T16:00:15.000Z'), '2027/1/1 00:00:15', zone);
+        assert.equal(todayInTaipei(new Date('2026-12-31T16:00:15.000Z')), '2027-01-01', zone);
+        assert.equal(toTaipeiInput('2027-03-06T06:00:00.000Z'), '2027-03-06T14:00', zone);
+        assert.equal(fromTaipeiInput('2027-03-06T14:00'), '2027-03-06T06:00:00.000Z', zone);
+      }
+      assert.deepEqual([toTaipeiInput(null), toTaipeiInput('不是時間'), fromTaipeiInput('')], ['', '', null]);
+    } finally {
+      if (original === undefined) delete process.env.TZ;
+      else process.env.TZ = original;
     }
   });
 

@@ -136,17 +136,19 @@ export function ProductManager() {
 
     const handleDelete = async (id: string) => {
         if (!confirm('確定要刪除此商品嗎？此操作無法還原。')) return;
-        await deleteProduct(id);
+        const deleted = await deleteProduct(id);
+        if (!deleted.success) alert('沒有刪除：' + (deleted.error || '請稍後再試'));
     };
 
     const handleSave = async () => {
         if (!form.name.trim() || !form.slug.trim()) return;
         setIsSaving(true);
         try {
-            if (editingId) {
-                await updateProduct({ id: editingId, ...form });
-            } else {
-                await saveProduct(form);
+            const saved = editingId ? await updateProduct({ id: editingId, ...form }) : await saveProduct(form);
+            if (!saved.success) {
+                // 視窗留著，剛剛填的字都還在
+                alert('沒有存成功：' + (saved.error || '請稍後再試'));
+                return;
             }
             setIsModalOpen(false);
             setForm(emptyForm);

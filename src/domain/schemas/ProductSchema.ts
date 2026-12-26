@@ -2,31 +2,31 @@ import { z } from "zod";
 import { ProductStatus } from "@prisma/client";
 
 export const ProductImageSchema = z.object({
-    url: z.string().min(1, "Image URL is required"),
+    url: z.string().min(1, "有一張圖片還沒放上去"),
     alt: z.string().optional(),
     sortOrder: z.number().int().default(0),
     isPrimary: z.boolean().default(false),
 });
 
 export const ProductVariantSchema = z.object({
-    type: z.string().min(1, "Variant type is required"),
-    value: z.string().min(1, "Variant value is required"),
+    type: z.string().min(1, "有一個款式還沒填類型"),
+    value: z.string().min(1, "有一個款式還沒填內容"),
     priceAdj: z.number().int().default(0),
 });
 
 export const ProductSpecSchema = z.object({
-    label: z.string().min(1, "Spec label is required"),
-    value: z.string().min(1, "Spec value is required"),
+    label: z.string().min(1, "有一項規格還沒填名稱"),
+    value: z.string().min(1, "有一項規格還沒填內容"),
     sortOrder: z.number().int().default(0),
 });
 
 export const ProductSchema = z.object({
-    name: z.string().min(1, "Name is required"),
-    slug: z.string().min(1, "Slug is required"),
+    name: z.string().min(1, "商品名稱還沒填"),
+    slug: z.string().min(1, "網址名稱還沒填"),
     slogan: z.string().optional(),
     shortDescription: z.string().optional(),
     description: z.string().default(""),
-    price: z.number().min(0, "Price cannot be negative"),
+    price: z.number().min(0, "價格不能是負的"),
     currency: z.string().default("TWD"),
     status: z.nativeEnum(ProductStatus).default(ProductStatus.DRAFT),
     images: z.array(ProductImageSchema).optional(),

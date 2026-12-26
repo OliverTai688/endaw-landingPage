@@ -1,7 +1,7 @@
 /** 客人這一邊：看課程、報名、付款照舊；金額由伺服器算；查詢不給別人的資料。 */
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ECPAY, TEST_PASSWORD, checkMacValue, openDb, request, resetData, startServer } from './helpers.mjs';
+import { ECPAY, TEST_PASSWORD, notify as sendNotice, openDb, request, resetData, startServer } from './helpers.mjs';
 
 const orderer = {
   orderMode: 'B2C', name: '測試客人乙', email: 'guest-b@example.test', phone: '0900000002',
@@ -20,17 +20,7 @@ before(async () => {
 });
 after(async () => { await site?.stop(); await db?.end(); });
 
-/** 綠界付款通知（自己算檢查碼，不連綠界） */
-function notify(fields) {
-  const params = {
-    MerchantID: ECPAY.MerchantID, RtnCode: '1', RtnMsg: '交易成功', TradeNo: '2701010000000001',
-    PaymentDate: '2027/01/01 12:00:00', PaymentType: 'Credit_CreditCard', SimulatePaid: '0', ...fields,
-  };
-  params.CheckMacValue ??= checkMacValue(params);
-  return request(site.origin, 'POST', '/api/payments/ecpay/callback', {
-    body: new URLSearchParams(params), headers: { Origin: 'https://payment.ecpay.example' },
-  }).then((r) => r.text());
-}
+const notify = (fields) => sendNotice(site.origin, fields);
 
 describe('公開頁', () => {
   test('打得開', async () => {

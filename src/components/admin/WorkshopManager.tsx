@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { PublishStatus } from '@prisma/client';
 import { DBStatusBadge } from './DBStatusBadge';
+import { formatTaipeiDate, fromTaipeiInput, toTaipeiInput } from '@/lib/datetime';
 import { ImageUploadField } from './ImageUploadField';
 
 // ── Types ──────────────────────────────────────────────
@@ -130,12 +131,12 @@ export function WorkshopManager() {
             tags: (w.tags || []).join(', '),
             status: w.status,
             instructor: meta.instructor || { name: '', bio: '', avatar: '' },
-            scheduleDate: meta.schedule?.date ? meta.schedule.date.substring(0, 16) : '',
+            scheduleDate: toTaipeiInput(meta.schedule?.date),
             scheduleLocation: meta.schedule?.location || w.workshop?.location || '',
             scheduleDuration: meta.schedule?.duration || w.workshop?.duration || '',
             capacityTotal: meta.capacity?.total || w.workshop?.totalCap || 0,
             capacityRemaining: meta.capacity?.remaining || w.workshop?.remCap || 0,
-            registrationDeadline: meta.registrationDeadline ? meta.registrationDeadline.substring(0, 16) : '',
+            registrationDeadline: toTaipeiInput(meta.registrationDeadline),
             attendanceRules: meta.policies?.attendanceRules || '',
             refundPolicy: meta.policies?.refundPolicy || '',
             seoTitle: meta.seo?.title || '',
@@ -147,7 +148,9 @@ export function WorkshopManager() {
 
     const handleDelete = async (id: string) => {
         if (!confirm('確定要刪除此工作坊嗎？此操作無法還原。')) return;
-        await fetch(`/api/bff/v1/admin/workshops?id=${id}`, { method: 'DELETE' });
+        const res = await fetch(`/api/bff/v1/admin/workshops?id=${id}`, { method: 'DELETE' });
+        const json = await res.json().catch(() => null);
+        if (!json?.success) alert('沒有刪除：' + (json?.error || '請稍後再試'));
         fetchWorkshops();
     };
 
@@ -178,7 +181,7 @@ export function WorkshopManager() {
             const metadata = {
                 instructor: form.instructor,
                 schedule: {
-                    date: form.scheduleDate ? new Date(form.scheduleDate).toISOString() : null,
+                    date: fromTaipeiInput(form.scheduleDate),
                     location: form.scheduleLocation,
                     duration: form.scheduleDuration,
                 },
@@ -186,7 +189,7 @@ export function WorkshopManager() {
                     total: Number(form.capacityTotal) || 0,
                     remaining: Number(form.capacityRemaining) || 0,
                 },
-                registrationDeadline: form.registrationDeadline ? new Date(form.registrationDeadline).toISOString() : null,
+                registrationDeadline: fromTaipeiInput(form.registrationDeadline),
                 policies: {
                     attendanceRules: form.attendanceRules,
                     refundPolicy: form.refundPolicy,
@@ -211,16 +214,25 @@ export function WorkshopManager() {
             };
 
             const method = editingId ? 'PUT' : 'POST';
-            await fetch('/api/bff/v1/admin/workshops', {
+            const res = await fetch('/api/bff/v1/admin/workshops', {
                 method,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
             });
+            const json = await res.json();
+            if (!json.success) {
+                // 視窗留著，剛剛填的字都還在
+                alert('沒有存成功：' + (json.error || '請稍後再試'));
+                return;
+            }
 
             setIsModalOpen(false);
             setForm(emptyForm);
             setEditingId(null);
             fetchWorkshops();
+        } catch (error) {
+            console.error(error);
+            alert('沒有存成功：網路連線發生錯誤');
         } finally {
             setIsSaving(false);
         }
@@ -325,7 +337,7 @@ export function WorkshopManager() {
                                                 {meta.schedule?.date && (
                                                     <span className="flex items-center gap-1">
                                                         <Calendar size={12} />
-                                                        {new Date(meta.schedule.date).toLocaleDateString('zh-TW')}
+                                                        {formatTaipeiDate(meta.schedule.date)}
                                                     </span>
                                                 )}
                                                 {(meta.schedule?.location || w.workshop?.location) && (

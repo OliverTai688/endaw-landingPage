@@ -44,7 +44,7 @@ export function ProductProvider({ children }: { children: ReactNode }) {
             return json;
         } catch (err) {
             console.error(err);
-            return { success: false, error: 'Failed to save product' };
+            return { success: false, error: '網路連線發生錯誤' };
         }
     };
 
@@ -60,7 +60,7 @@ export function ProductProvider({ children }: { children: ReactNode }) {
             return json;
         } catch (err) {
             console.error(err);
-            return { success: false, error: 'Failed to update product' };
+            return { success: false, error: '網路連線發生錯誤' };
         }
     };
 
@@ -74,7 +74,7 @@ export function ProductProvider({ children }: { children: ReactNode }) {
             return json;
         } catch (err) {
             console.error(err);
-            return { success: false, error: 'Failed to delete product' };
+            return { success: false, error: '網路連線發生錯誤' };
         }
     };
 

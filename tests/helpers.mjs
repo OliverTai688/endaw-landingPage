@@ -78,14 +78,26 @@ export async function startServer(env = {}, port = PORT) {
   }
   return {
     origin,
+    pid: child.pid,
     log: () => log,
     stop: () =>
       new Promise((resolve) => {
         child.once('exit', resolve);
+        child.kill('SIGCONT');
         child.kill();
       }),
   };
 }
+
+/** 寄信設好的網站：信都到假信箱，伺服器時區跟線上一樣是 UTC */
+export const withMailbox = (mailbox, env = {}) => ({
+  NODE_OPTIONS: `--import=${new URL('./serverless.mjs', import.meta.url)}`,
+  TEST_MAILBOX_PORT: String(mailbox.port),
+  GMAIL_USER: 'shop@example.test',
+  GMAIL_APP_PASSWORD: 'not-a-real-password',
+  TZ: 'UTC',
+  ...env,
+});
 
 /** 送一個請求。預設帶上「自己的網站」當來源，跟瀏覽器一樣。 */
 export function request(origin, method, pathname, { cookie, json, body, headers = {} } = {}) {
@@ -222,6 +234,18 @@ export function checkMacValue(params) {
     .replace(/'/g, '%27')
     .replace(/~/g, '%7e');
   return createHash('sha256').update(encoded).digest('hex').toUpperCase();
+}
+
+/** 綠界付款通知（自己算檢查碼，不連綠界） */
+export function notify(origin, fields, headers = {}) {
+  const params = {
+    MerchantID: ECPAY.MerchantID, RtnCode: '1', RtnMsg: '交易成功', TradeNo: '2701010000000001',
+    PaymentDate: '2027/01/01 12:00:00', PaymentType: 'Credit_CreditCard', SimulatePaid: '0', ...fields,
+  };
+  params.CheckMacValue ??= checkMacValue(params);
+  return request(origin, 'POST', '/api/payments/ecpay/callback', {
+    body: new URLSearchParams(params), headers: { Origin: 'https://payment.ecpay.example', ...headers },
+  }).then((r) => r.text());
 }
 
 /** 小小的合法 PNG（1×1） */

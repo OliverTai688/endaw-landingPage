@@ -5,12 +5,13 @@
  * - Loads templates from DB (upserts defaults on first use)
  * - Renders {{variable}} placeholders
  * - Sends via Nodemailer / Gmail SMTP
- * - Logs every attempt to EmailLog table
+ * - Logs every attempt to EmailLog table：每個收件人一定留下一筆，成功或失敗都看得到
  */
 import 'server-only';
 import prisma from '@/lib/prisma';
 import { EmailTemplateType } from '@prisma/client';
 import { MAIL_NOT_CONFIGURED, escapeHtml, getMailer } from '@/lib/mailer';
+import { ordererName } from '@/lib/orderer';
 
 // ─── Default templates ────────────────────────────────────────────────────────
 
@@ -118,11 +119,13 @@ async function getTemplate(type: EmailTemplateType) {
   const existing = await prisma.emailTemplate.findUnique({ where: { type } });
   if (existing) return existing;
 
-  // Seed default on first access
+  // 第一次用到時放進預設範本；同時有兩張訂單在寄也只會放一份
   const def = DEFAULT_TEMPLATES[type];
-  return prisma.emailTemplate.create({
-    data: { type, subject: def.subject, body: def.body },
+  await prisma.emailTemplate.createMany({
+    data: [{ type, subject: def.subject, body: def.body }],
+    skipDuplicates: true,
   });
+  return prisma.emailTemplate.findUniqueOrThrow({ where: { type } });
 }
 
 // ─── Log helper ───────────────────────────────────────────────────────────────
@@ -136,17 +139,59 @@ async function log(params: {
   status: 'SENT' | 'FAILED';
   error?: string;
 }) {
-  await prisma.emailLog.create({
-    data: {
-      orderId: params.orderId,
-      toEmail: params.toEmail,
-      toName: params.toName,
-      subject: params.subject,
-      templateType: params.templateType,
-      status: params.status,
-      error: params.error,
-      sentAt: params.status === 'SENT' ? new Date() : null,
-    },
+  try {
+    await prisma.emailLog.create({
+      data: { ...params, sentAt: params.status === 'SENT' ? new Date() : null },
+    });
+  } catch (err: unknown) {
+    console.error('[Email] log failed:', params.orderId, params.status, err instanceof Error ? err.message : err);
+  }
+}
+
+// ─── Send one mail ────────────────────────────────────────────────────────────
+
+/** 寄一封、記一筆。不會丟出錯誤，所以一封寄不出去不影響其他人。 */
+async function deliver(params: {
+  orderId: string;
+  type: EmailTemplateType;
+  to: string;
+  toName: string;
+  vars: Record<string, string>;
+  htmlKeys?: string[];
+  /** 過了這個時間就不寄了，只留紀錄 */
+  deadline: number;
+}) {
+  const { type, vars } = params;
+  let subject = renderWithConditionals(DEFAULT_TEMPLATES[type].subject, vars);
+  let error: string | undefined;
+
+  try {
+    const template = await getTemplate(type);
+    subject = renderWithConditionals(template.subject, vars);
+    const html = renderWithConditionals(template.body, escapeVars(vars, params.htmlKeys));
+
+    const transporter = getMailer();
+    if (!transporter) throw new Error(MAIL_NOT_CONFIGURED);
+    if (Date.now() > params.deadline) throw new Error('信箱服務太久沒有反應，這一封沒有寄');
+    await transporter.sendMail({
+      from: `"ENDAW" <${process.env.GMAIL_USER}>`,
+      to: params.to,
+      subject,
+      html,
+    });
+  } catch (err: unknown) {
+    error = err instanceof Error ? err.message : String(err);
+    console.error('[Email] failed:', type, params.orderId, error);
+  }
+
+  await log({
+    orderId: params.orderId,
+    toEmail: params.to,
+    toName: params.toName,
+    subject,
+    templateType: type,
+    status: error === undefined ? 'SENT' : 'FAILED',
+    error,
   });
 }
 
@@ -162,16 +207,12 @@ interface OrderEmailPayload {
   companyName?: string | null;
   ordererName: string;
   ordererEmail: string;
-  ordererPhone?: string | null;
   attendees: Array<{ name: string; email?: string | null }>;
 }
 
 // ─── Send orderer confirmation ────────────────────────────────────────────────
 
-export async function sendOrdererConfirmation(payload: OrderEmailPayload) {
-  const template = await getTemplate(EmailTemplateType.ORDER_CONFIRMATION_ORDERER);
-  const transporter = getMailer();
-
+async function sendOrdererConfirmation(payload: OrderEmailPayload, deadline: number) {
   // Build attendee list HTML
   const attendeeListHtml = payload.attendees
     .map(
@@ -193,100 +234,107 @@ export async function sendOrdererConfirmation(payload: OrderEmailPayload) {
     attendeeList: attendeeListHtml,
   };
 
-  const subject = renderWithConditionals(template.subject, vars);
-  const body = renderWithConditionals(template.body, escapeVars(vars, ['attendeeList']));
-
-  try {
-    if (!transporter) throw new Error(MAIL_NOT_CONFIGURED);
-    await transporter.sendMail({
-      from: `"ENDAW" <${process.env.GMAIL_USER}>`,
-      to: payload.ordererEmail,
-      subject,
-      html: body,
-    });
-    await log({
-      orderId: payload.orderId,
-      toEmail: payload.ordererEmail,
-      toName: payload.ordererName,
-      subject,
-      templateType: EmailTemplateType.ORDER_CONFIRMATION_ORDERER,
-      status: 'SENT',
-    });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error('[Email] orderer confirmation failed:', msg);
-    await log({
-      orderId: payload.orderId,
-      toEmail: payload.ordererEmail,
-      toName: payload.ordererName,
-      subject,
-      templateType: EmailTemplateType.ORDER_CONFIRMATION_ORDERER,
-      status: 'FAILED',
-      error: msg,
-    });
-  }
+  await deliver({
+    orderId: payload.orderId,
+    type: EmailTemplateType.ORDER_CONFIRMATION_ORDERER,
+    to: payload.ordererEmail,
+    toName: payload.ordererName,
+    vars,
+    htmlKeys: ['attendeeList'],
+    deadline,
+  });
 }
 
 // ─── Send attendee confirmation ───────────────────────────────────────────────
 
-export async function sendAttendeeConfirmations(payload: OrderEmailPayload) {
-  const template = await getTemplate(EmailTemplateType.ORDER_CONFIRMATION_ATTENDEE);
-  const transporter = getMailer();
+/** 一次寄幾封：人多時不會排太久，也不會同時開太多連線 */
+const ATTENDEE_BATCH = 5;
 
-  const emailableAttendees = payload.attendees.filter(
-    (a) => a.email && a.email !== payload.ordererEmail
-  );
+async function sendAttendeeConfirmations(payload: OrderEmailPayload, deadline: number) {
+  const attendees = payload.attendees.filter((a) => a.email && a.email !== payload.ordererEmail);
 
-  for (const attendee of emailableAttendees) {
-    const vars: Record<string, string> = {
-      attendeeName: attendee.name,
-      ordererName: payload.ordererName,
-      ordererEmail: payload.ordererEmail,
-      orderNumber: payload.orderNumber,
-      title: payload.title,
-    };
-
-    const subject = renderWithConditionals(template.subject, vars);
-    const body = renderWithConditionals(template.body, escapeVars(vars));
-
-    try {
-      if (!transporter) throw new Error(MAIL_NOT_CONFIGURED);
-      await transporter.sendMail({
-        from: `"ENDAW" <${process.env.GMAIL_USER}>`,
-        to: attendee.email!,
-        subject,
-        html: body,
-      });
-      await log({
-        orderId: payload.orderId,
-        toEmail: attendee.email!,
-        toName: attendee.name,
-        subject,
-        templateType: EmailTemplateType.ORDER_CONFIRMATION_ATTENDEE,
-        status: 'SENT',
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[Email] attendee confirmation failed:', msg, attendee.email);
-      await log({
-        orderId: payload.orderId,
-        toEmail: attendee.email!,
-        toName: attendee.name,
-        subject,
-        templateType: EmailTemplateType.ORDER_CONFIRMATION_ATTENDEE,
-        status: 'FAILED',
-        error: msg,
-      });
-    }
+  for (let i = 0; i < attendees.length; i += ATTENDEE_BATCH) {
+    await Promise.all(
+      attendees.slice(i, i + ATTENDEE_BATCH).map((attendee) =>
+        deliver({
+          orderId: payload.orderId,
+          type: EmailTemplateType.ORDER_CONFIRMATION_ATTENDEE,
+          to: attendee.email!,
+          toName: attendee.name,
+          deadline,
+          vars: {
+            attendeeName: attendee.name,
+            ordererName: payload.ordererName,
+            ordererEmail: payload.ordererEmail,
+            orderNumber: payload.orderNumber,
+            title: payload.title,
+          },
+        })
+      )
+    );
   }
 }
 
-// ─── Convenience: send both ───────────────────────────────────────────────────
+// ─── 付款完成後的確認信 ───────────────────────────────────────────────────────
 
-export async function sendOrderConfirmationEmails(payload: OrderEmailPayload) {
-  // Fire both — don't await sequentially to avoid one failure blocking the other
-  await Promise.allSettled([
-    sendOrdererConfirmation(payload),
-    sendAttendeeConfirmations(payload),
-  ]);
+async function loadPayload(orderId: string): Promise<OrderEmailPayload> {
+  const order = await prisma.order.findUniqueOrThrow({
+    where: { id: orderId },
+    include: {
+      customer: true,
+      attendees: { orderBy: { sortOrder: 'asc' } },
+    },
+  });
+
+  // 課程名稱跟客人在結帳頁看到的一樣
+  let title = '課程';
+  if (order.musicPackageId) {
+    const pkg = await prisma.musicPackage.findUnique({
+      where: { id: order.musicPackageId },
+      select: { name: true, level: { select: { name: true, instrument: { select: { name: true } } } } },
+    });
+    if (pkg) title = `${pkg.level.instrument.name} ${pkg.level.name} — ${pkg.name}`;
+  } else if (order.workshopId) {
+    const content = await prisma.content.findUnique({
+      where: { id: order.workshopId },
+      select: { title: true },
+    });
+    if (content) title = content.title;
+  }
+
+  return {
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    title,
+    totalAmount: order.totalAmount,
+    quantity: order.quantity,
+    orderMode: order.orderMode ?? 'B2C',
+    companyName: order.companyName,
+    ordererName: ordererName(order),
+    ordererEmail: order.customer.email,
+    attendees: order.attendees.map((a) => ({ name: a.name, email: a.email })),
+  };
+}
+
+/** 寄給訂購人和每一位參加人。不會丟出錯誤；寄不出去的在後台的寄信紀錄看得到。 */
+export async function sendPaidOrderEmails(orderId: string) {
+  let payload: OrderEmailPayload;
+  try {
+    payload = await loadPayload(orderId);
+  } catch (err: unknown) {
+    const error = err instanceof Error ? err.message : String(err);
+    console.error('[Email] order not loaded:', orderId, error);
+    await log({
+      orderId,
+      toEmail: '（讀不到訂單，還不知道要寄給誰）',
+      subject: '報名確認通知',
+      templateType: EmailTemplateType.ORDER_CONFIRMATION_ORDERER,
+      status: 'FAILED',
+      error,
+    });
+    return;
+  }
+  // 呼叫的地方最多跑 60 秒：留時間把沒寄到的也記下來
+  const deadline = Date.now() + 35_000;
+  await Promise.all([sendOrdererConfirmation(payload, deadline), sendAttendeeConfirmations(payload, deadline)]);
 }

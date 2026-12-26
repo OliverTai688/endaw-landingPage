@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth-server';
 import prisma from '@/lib/prisma';
+import { adminError } from '@/lib/admin-error';
 import { ContentType, PublishStatus } from '@prisma/client';
 
 export async function GET(req: Request) {
@@ -51,8 +52,8 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ success: true, data: content });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error) {
+    return adminError(error);
   }
 }
 
@@ -68,6 +69,12 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Missing id' }, { status: 400 });
     }
 
+    const details = {
+      location: metadata?.schedule?.location || '',
+      duration: metadata?.schedule?.duration || '',
+      totalCap: metadata?.capacity?.total || 0,
+      remCap: metadata?.capacity?.remaining || 0,
+    };
     const content = await prisma.content.update({
       where: { id },
       data: {
@@ -80,20 +87,15 @@ export async function PUT(req: NextRequest) {
         tags: tags || [],
         metadata: metadata || {},
         workshop: {
-          update: {
-            location: metadata?.schedule?.location || '',
-            duration: metadata?.schedule?.duration || '',
-            totalCap: metadata?.capacity?.total || 0,
-            remCap: metadata?.capacity?.remaining || 0,
-          },
+          upsert: { create: details, update: details },
         },
       },
       include: { workshop: true },
     });
 
     return NextResponse.json({ success: true, data: content });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error) {
+    return adminError(error);
   }
 }
 
@@ -112,8 +114,8 @@ export async function DELETE(req: NextRequest) {
     await prisma.content.delete({ where: { id } });
 
     return NextResponse.json({ success: true });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error) {
+    return adminError(error);
   }
 }
 
@@ -136,7 +138,7 @@ export async function PATCH(req: NextRequest) {
     });
 
     return NextResponse.json({ success: true, data: content });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error) {
+    return adminError(error);
   }
 }

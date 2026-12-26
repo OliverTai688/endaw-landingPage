@@ -14,11 +14,12 @@ import { ImageUploadField } from './ImageUploadField';
 // ── Types ──────────────────────────────────────────────
 
 interface PackageForm {
+    /** 已經存過的才有；存檔時靠它認得是同一個方案 */
+    id?: string;
     name: string;
     lessonCount: number | string;
     bonusLessons: number | string;
     validDuration: number | string;
-    firstClassDate: string;
     formationRequired: boolean;
     formationDecisionDays: number | string;
     refundPolicy: string;
@@ -29,11 +30,13 @@ interface PackageForm {
 }
 
 interface LevelForm {
+    id?: string;
     name: string;
     packages: PackageForm[];
 }
 
 interface FAQForm {
+    id?: string;
     question: string;
     answer: string;
 }
@@ -71,7 +74,7 @@ interface InstrumentData {
 
 const emptyPackage: PackageForm = {
     name: '', lessonCount: 1, bonusLessons: 0, validDuration: 3,
-    firstClassDate: '', formationRequired: false, formationDecisionDays: 0,
+    formationRequired: false, formationDecisionDays: 0,
     refundPolicy: '', price: '', status: 'DRAFT', highlights: '', includedEquipment: '',
 };
 
@@ -138,13 +141,14 @@ export function MusicManager() {
             rentalPrice: inst.rentalPrice ?? 0,
             status: inst.status || PublishStatus.DRAFT,
             levels: (inst.levels || []).map((level: any) => ({
+                id: level.id,
                 name: level.name,
                 packages: (level.packages || []).map((pkg: any) => ({
+                    id: pkg.id,
                     name: pkg.name,
                     lessonCount: pkg.lessonCount,
                     bonusLessons: pkg.bonusLessons,
                     validDuration: pkg.validDuration,
-                    firstClassDate: pkg.firstClassDate ? new Date(pkg.firstClassDate).toISOString().substring(0, 16) : '',
                     formationRequired: pkg.formationRequired,
                     formationDecisionDays: pkg.formationDecisionDays,
                     refundPolicy: pkg.refundPolicy,
@@ -155,6 +159,7 @@ export function MusicManager() {
                 })),
             })),
             faqs: (inst.faqs || []).map((faq: any) => ({
+                id: faq.id,
                 question: faq.question,
                 answer: faq.answer,
             })),
@@ -165,7 +170,9 @@ export function MusicManager() {
 
     const handleDelete = async (id: string) => {
         if (!confirm('確定要刪除此樂器課程嗎？所有相關的等級、套票和 FAQ 都會被刪除。')) return;
-        await fetch(`/api/bff/v1/admin/music?id=${id}`, { method: 'DELETE' });
+        const res = await fetch(`/api/bff/v1/admin/music?id=${id}`, { method: 'DELETE' });
+        const json = await res.json().catch(() => null);
+        if (!json?.success) alert('沒有刪除：' + (json?.error || '請稍後再試'));
         fetchInstruments();
     };
 
@@ -206,14 +213,14 @@ export function MusicManager() {
                 rentalPrice: Number(form.rentalPrice) || 0,
                 status: form.status,
                 levels: form.levels.map((level) => ({
+                    id: level.id,
                     name: level.name,
                     packages: level.packages.map((pkg) => ({
+                        id: pkg.id,
                         name: pkg.name,
                         lessonCount: Number(pkg.lessonCount) || 1,
                         bonusLessons: Number(pkg.bonusLessons) || 0,
                         validDuration: Number(pkg.validDuration) || 1,
-                        firstClassDate: pkg.firstClassDate ? new Date(pkg.firstClassDate).toISOString() : null,
-                        registrationStartDates: [],
                         formationRequired: pkg.formationRequired,
                         formationDecisionDays: Number(pkg.formationDecisionDays) || 0,
                         refundPolicy: pkg.refundPolicy,
@@ -224,22 +231,32 @@ export function MusicManager() {
                     })),
                 })),
                 faqs: form.faqs.map((faq) => ({
+                    id: faq.id,
                     question: faq.question,
                     answer: faq.answer,
                 })),
             };
 
             const method = editingId ? 'PUT' : 'POST';
-            await fetch('/api/bff/v1/admin/music', {
+            const res = await fetch('/api/bff/v1/admin/music', {
                 method,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
             });
+            const json = await res.json();
+            if (!json.success) {
+                // 視窗留著，剛剛填的字都還在
+                alert('沒有存成功：' + (json.error || '請稍後再試'));
+                return;
+            }
 
             setIsModalOpen(false);
             setForm(emptyForm);
             setEditingId(null);
             fetchInstruments();
+        } catch (error) {
+            console.error(error);
+            alert('沒有存成功：網路連線發生錯誤');
         } finally {
             setIsSaving(false);
         }

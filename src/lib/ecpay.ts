@@ -211,6 +211,17 @@ export function buildTradeInfoQuery(merchantTradeNo: string) {
   });
 }
 
+// ─── Dates ───────────────────────────────────────────────────────────────────
+
+/** 綠界給的時間是台灣時間 "yyyy/MM/dd HH:mm:ss"，沒有帶時區。看不懂時回 null。 */
+export function parseECPayDate(value: string | undefined): Date | null {
+  const match = /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}:\d{2}:\d{2})$/.exec(value?.trim() ?? '');
+  if (!match) return null;
+  const [, year, month, day, time] = match;
+  const date = new Date(`${year}-${month}-${day}T${time}+08:00`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 // ─── Date formatter ───────────────────────────────────────────────────────────
 
 /**
@@ -227,7 +238,7 @@ export function getECPayTradeDate(): string {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   });
 
   const parts = formatter.formatToParts(now);

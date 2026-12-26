@@ -9,18 +9,22 @@
  * Security model:
  * - CheckMacValue is verified using ECPAY_HASH_KEY + ECPAY_HASH_IV (server-only secrets)
  * - Invalid CheckMacValue → reject with "0|Error" (logged for investigation)
- * - Idempotent: if Payment already COMPLETED, returns "1|OK" without double-processing
+ * - Idempotent: 同一筆付款只有一則通知能把它變成「已付」，其他的只回 "1|OK"
  * - Uses prisma.$transaction for atomic Payment + Order updates
+ *
+ * 確認信用 after() 寄：綠界先收到 "1|OK"，Vercel 會等信寄完才結束這支程式。
  *
  * CSRF: This route is naturally exempt — src/proxy.ts does not match it,
  * and ECPay is a trusted server; we validate authenticity via CheckMacValue instead.
  */
-import { NextRequest } from 'next/server';
+import { NextRequest, after } from 'next/server';
 import prisma from '@/lib/prisma';
-import { getMerchant, verifyCallbackCheckMacValue } from '@/lib/ecpay';
-import { ordererName } from '@/lib/orderer';
+import { getMerchant, parseECPayDate, verifyCallbackCheckMacValue } from '@/lib/ecpay';
 import { OrderStatus, PaymentStatus } from '@prisma/client';
-import { sendOrderConfirmationEmails } from '@/lib/email-service';
+import { sendPaidOrderEmails } from '@/lib/email-service';
+
+/** 回應加上後面寄信，最多可以用幾秒 */
+export const maxDuration = 60;
 
 // ECPay requires plain-text responses, not JSON
 const ok = () =>
@@ -36,7 +40,7 @@ const err = () =>
   });
 
 export async function POST(request: NextRequest) {
-  let rawBody: Record<string, string> = {};
+  const rawBody: Record<string, string> = {};
 
   try {
     // ── 1. Parse application/x-www-form-urlencoded ──────────────────────────
@@ -92,18 +96,8 @@ export async function POST(request: NextRequest) {
       return ok();
     }
 
-    // ── 5. Idempotency guard ─────────────────────────────────────────────────
-    // If already processed, do NOT double-update to prevent side effects
-    if (payment.paymentStatus === PaymentStatus.COMPLETED) {
-      console.info(
-        `[ECPay Callback] Payment ${MerchantTradeNo} already COMPLETED — skipping`
-      );
-      return ok();
-    }
-
+    // ── 5. 收到的通知要跟這筆付款對得起來 ──────────────────────────────────
     const isSuccess = RtnCode === '1';
-
-    // ── 5b. 收到的通知要跟這筆付款對得起來 ──────────────────────────────────
     if (MerchantID !== getMerchant().config.MerchantID || (isSuccess && Number(TradeAmt) !== payment.totalAmount)) {
       console.error(
         `[ECPay Callback] MerchantID or TradeAmt mismatch for ${MerchantTradeNo}: ` +
@@ -119,97 +113,62 @@ export async function POST(request: NextRequest) {
     }
 
     // ── 6. Atomic transaction: update Payment + Order ────────────────────────
-    await prisma.$transaction(async (tx) => {
-      if (isSuccess) {
-        // Determine paidAt: prefer ECPay-reported PaymentDate, fallback to now()
-        const paidAt = PaymentDate ? new Date(PaymentDate) : new Date();
-
-        // Update Payment record to COMPLETED
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: {
-            paymentStatus: PaymentStatus.COMPLETED,
-            ecpayTradeNo: ecpayTradeNo || null,
-            paymentMethod: paymentMethod || null,
-            rtnCode: RtnCode,
-            rtnMsg: RtnMsg || null,
-            rawCallback: rawBody as Record<string, string>,
-            paidAt,
-          },
-        });
-
-        // Update Order: mark as paid
-        await tx.order.update({
-          where: { id: payment.orderId },
-          data: {
-            paymentStatus: PaymentStatus.COMPLETED,
-            status: OrderStatus.PAID,
-            // Store ECPay TradeNo as our transactionId reference
-            transactionId: ecpayTradeNo || null,
-            paidAt,
-          },
-        });
-      } else {
-        // Payment failed or cancelled
-        await tx.payment.update({
-          where: { id: payment.id },
+    // 條件寫在更新裡，由資料庫決定誰先：只有還沒付（或之前失敗）的付款會被改到
+    const notYetPaid = {
+      id: payment.id,
+      paymentStatus: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] },
+    };
+    const changed = await prisma.$transaction(async (tx) => {
+      if (!isSuccess) {
+        // Note: Order stays at PENDING_PAYMENT so customer can retry
+        // (do NOT set order.paymentStatus = FAILED — that would block retries)
+        const { count } = await tx.payment.updateMany({
+          where: notYetPaid,
           data: {
             paymentStatus: PaymentStatus.FAILED,
             rtnCode: RtnCode,
             rtnMsg: RtnMsg || null,
-            rawCallback: rawBody as Record<string, string>,
+            rawCallback: rawBody,
           },
         });
-
-        // Note: Order stays at PENDING_PAYMENT so customer can retry
-        // (do NOT set order.paymentStatus = FAILED — that would block retries)
+        return count === 1;
       }
+
+      const paidAt = parseECPayDate(PaymentDate) ?? new Date();
+      const { count } = await tx.payment.updateMany({
+        where: notYetPaid,
+        data: {
+          paymentStatus: PaymentStatus.COMPLETED,
+          ecpayTradeNo: ecpayTradeNo || null,
+          paymentMethod: paymentMethod || null,
+          rtnCode: RtnCode,
+          rtnMsg: RtnMsg || null,
+          rawCallback: rawBody,
+          paidAt,
+        },
+      });
+      if (count === 0) return false;
+
+      await tx.order.update({
+        where: { id: payment.orderId },
+        data: {
+          paymentStatus: PaymentStatus.COMPLETED,
+          status: OrderStatus.PAID,
+          // Store ECPay TradeNo as our transactionId reference
+          transactionId: ecpayTradeNo || null,
+          paidAt,
+        },
+      });
+      return true;
     });
 
     console.info(
-      `[ECPay Callback] MerchantTradeNo=${MerchantTradeNo} processed. ` +
+      `[ECPay Callback] MerchantTradeNo=${MerchantTradeNo} ${changed ? 'processed' : 'already paid, skipped'}. ` +
         `RtnCode=${RtnCode} orderId=${payment.orderId}`
     );
 
-    // ── 7. Send confirmation emails after successful payment (non-blocking) ──
-    if (isSuccess) {
-      const order = await prisma.order.findUnique({
-        where: { id: payment.orderId },
-        include: {
-          customer: true,
-          attendees: { orderBy: { sortOrder: 'asc' } },
-          enrollment: { include: { package: { select: { name: true } } } },
-        },
-      });
-
-      if (order) {
-        // Resolve title: music package name or workshop content title
-        let title = '課程';
-        if (order.enrollment?.package?.name) {
-          title = order.enrollment.package.name;
-        } else if (order.workshopId) {
-          const content = await prisma.content.findUnique({
-            where: { id: order.workshopId },
-            select: { title: true },
-          });
-          if (content) title = content.title;
-        }
-
-        sendOrderConfirmationEmails({
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          title,
-          totalAmount: order.totalAmount,
-          quantity: order.quantity,
-          orderMode: order.orderMode ?? 'B2C',
-          companyName: order.companyName,
-          ordererName: ordererName(order),
-          ordererEmail: order.customer.email,
-          ordererPhone: order.customer.phone,
-          attendees: order.attendees.map((a) => ({ name: a.name, email: a.email })),
-        }).catch((e) => console.error('[ECPay Callback] email failed:', e));
-      }
-    }
+    // ── 7. 真的變成已付款的那一次才寄確認信 ───────────────────────────────────
+    if (isSuccess && changed) after(() => sendPaidOrderEmails(payment.orderId));
 
     return ok();
   } catch (error: unknown) {

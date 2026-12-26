@@ -6,7 +6,15 @@ export function getMailer() {
     const user = process.env.GMAIL_USER;
     const pass = process.env.GMAIL_APP_PASSWORD;
     if (!user || !pass) return null;
-    return nodemailer.createTransport({ service: 'gmail', auth: { user, pass } });
+    return nodemailer.createTransport({
+        service: 'gmail',
+        auth: { user, pass },
+        // 信箱服務沒反應時早一點放手，才來得及在程式結束前把失敗記下來
+        dnsTimeout: 10_000,
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 15_000,
+    });
 }
 
 export const MAIL_NOT_CONFIGURED = '寄信還沒設定';

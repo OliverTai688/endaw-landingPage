@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
+import { refuseIfTooMany } from '@/lib/checkout-limit';
 import { findOrCreateOrderer } from '@/lib/orderer';
 import { OrderStatus, PaymentStatus, OrderType, Prisma } from '@prisma/client';
 
@@ -54,6 +55,9 @@ function generateOrderNumber(): string {
 }
 
 export async function POST(req: NextRequest) {
+  const refused = await refuseIfTooMany(req, 'order');
+  if (refused) return refused;
+
   try {
     const body = await req.json();
     const data = CreateWorkshopOrderSchema.parse(body);
