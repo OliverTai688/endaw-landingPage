@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import { Mail, Phone, MapPin, Instagram, Facebook, Send } from "lucide-react";
 import Image from "next/image";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { sendContactEmail } from "./action";
 import Navbar from "@/components/navbar";
 
@@ -11,15 +11,18 @@ export default function ContactPage() {
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
 
-  async function handleSubmit(formData: FormData) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
     setStatus("loading");
 
-    const res = await sendContactEmail(formData).catch(() => ({
+    const res = await sendContactEmail(new FormData(form)).catch(() => ({
       success: false,
-      error: "Your message was not sent. Please try again later, or contact us by phone or email.",
+      error: "Your message was not sent. Please try again later, or email us.",
     }));
 
     if (res.success) {
+      form.reset();
       setStatus("success");
     } else {
       setErrorMsg(res.error || "Failed to send email");
@@ -111,7 +114,7 @@ export default function ContactPage() {
 
             {/* RIGHT FORM */}
             <motion.form
-              action={handleSubmit}
+              onSubmit={handleSubmit}
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.8 }}
