@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { ADMIN_COOKIE, isSameOrigin, readAdminPassword, verifySessionToken } from "@/lib/admin-session";
-import { clientIp, contactRateLimit } from "@/lib/ratelimit";
+import { clientIp, contactRateLimit, takeContactFromMemory } from "@/lib/ratelimit";
 
 /**
  * 第一道門。每一支後台介面自己還會再檢查一次（src/lib/auth-server.ts 的 requireAdmin），
@@ -29,9 +29,12 @@ function guardAdmin(request: NextRequest) {
 async function guardContact(request: NextRequest) {
     if (request.method !== "POST") return NextResponse.next();
 
+    const ip = clientIp(request.headers);
+    let counted = false;
     if (contactRateLimit) {
         try {
-            const { success, limit, reset, remaining } = await contactRateLimit.limit(clientIp(request.headers));
+            const { success, limit, reset, remaining } = await contactRateLimit.limit(ip);
+            counted = true;
 
             if (!success) {
                 return new NextResponse("Too Many Requests", {
@@ -44,9 +47,11 @@ async function guardContact(request: NextRequest) {
                 });
             }
         } catch (error) {
-            console.error("Rate limit proxy error:", error);
-            // Fallback: allow the request to proceed if rate limiting fails
+            console.error("Rate limit proxy error:", error instanceof Error ? error.message : error);
         }
+    }
+    if (!counted && !takeContactFromMemory(ip)) {
+        return new NextResponse("Too Many Requests", { status: 429 });
     }
 
     if (!isSameOrigin(request.headers)) {

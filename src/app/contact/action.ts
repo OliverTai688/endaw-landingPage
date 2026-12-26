@@ -1,7 +1,7 @@
 "use server";
 
 import { MAIL_NOT_CONFIGURED, escapeHtml, getMailer } from "@/lib/mailer";
-import { redis } from "@/lib/ratelimit";
+import { takeContactQuota } from "@/lib/ratelimit";
 
 /**
  * Calculates Shannon entropy of a string
@@ -21,7 +21,6 @@ function getEntropy(str: string): number {
 }
 
 const SPAM_KEYWORDS = ["crypto", "viagra", "marketing agency", "seo", "investing"];
-const DAILY_QUOTA_LIMIT = 100;
 
 export async function sendContactEmail(formData: FormData) {
   const name = (formData.get("name") as string || "").trim();
@@ -52,7 +51,8 @@ export async function sendContactEmail(formData: FormData) {
 
   // 4. Entropy check (detect random strings)
   // Higher entropy in long strings often indicates random data
-  if (message.length > 50) {
+  // 中日韓文字的種類本來就多，一般留言過 60 字就會超標，所以只檢查英數
+  if (message.length > 50 && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(message)) {
     const entropy = getEntropy(message);
     if (entropy > 5.5) { // Threshold for "too random"
       console.warn(`High entropy detected: ${entropy}`);
@@ -61,19 +61,9 @@ export async function sendContactEmail(formData: FormData) {
   }
 
   // 5. Daily Quota Enforcement
-  if (redis) {
-    const today = new Date().toISOString().split("T")[0];
-    const quotaKey = `quota:contact:${today}`;
-    const currentCount = await redis.incr(quotaKey);
-
-    if (currentCount === 1) {
-      await redis.expire(quotaKey, 60 * 60 * 24); // 24h
-    }
-
-    if (currentCount > DAILY_QUOTA_LIMIT) {
-      console.error("Daily email quota exceeded");
-      return { success: false, error: "Service temporarily unavailable. Please try again tomorrow." };
-    }
+  if (!(await takeContactQuota())) {
+    console.error("Daily email quota exceeded");
+    return { success: false, error: "Service temporarily unavailable. Please try again tomorrow." };
   }
 
   try {

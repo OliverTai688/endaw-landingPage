@@ -5,7 +5,7 @@ const url = process.env.UPSTASH_REDIS_KV_REST_API_URL;
 const token = process.env.UPSTASH_REDIS_KV_REST_API_TOKEN;
 
 /** 沒有設定 Upstash 時是 null，呼叫的人要能自己頂著 */
-export const redis = url && token ? new Redis({ url, token }) : null;
+export const redis = url && token ? new Redis({ url, token, retry: { retries: 1, backoff: () => 200 } }) : null;
 
 export const contactRateLimit = redis
     ? new Ratelimit({
@@ -15,6 +15,36 @@ export const contactRateLimit = redis
         prefix: "ratelimit:contact",
     })
     : null;
+
+// Upstash 沒設定或連不上時，聯絡表單改記在這台機器的記憶體裡：客人的信要寄得出去
+const contactHits = new Map<string, number[]>();
+let contactToday = { day: "", count: 0 };
+
+/** 同一來源 10 分鐘 5 次 */
+export function takeContactFromMemory(ip: string): boolean {
+    const now = Date.now();
+    const recent = (contactHits.get(ip) ?? []).filter((at) => now - at < 10 * 60 * 1000);
+    if (contactHits.size >= MEMORY_MAX_KEYS) contactHits.clear();
+    contactHits.set(ip, [...recent, now].slice(-6));
+    return recent.length < 5;
+}
+
+/** 全站一天最多寄 100 封 */
+export async function takeContactQuota(limit = 100): Promise<boolean> {
+    const day = new Date().toISOString().split("T")[0];
+    if (redis) {
+        try {
+            const key = `quota:contact:${day}`;
+            const count = await redis.incr(key);
+            if (count === 1) await redis.expire(key, 60 * 60 * 24);
+            return count <= limit;
+        } catch (error) {
+            console.error("Contact quota unavailable:", error instanceof Error ? error.message : error);
+        }
+    }
+    if (contactToday.day !== day) contactToday = { day, count: 0 };
+    return ++contactToday.count <= limit;
+}
 
 /**
  * 訪客的來源位址。
