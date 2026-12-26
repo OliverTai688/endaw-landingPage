@@ -9,7 +9,7 @@
  * Security model:
  * - CheckMacValue is verified using ECPAY_HASH_KEY + ECPAY_HASH_IV (server-only secrets)
  * - Invalid CheckMacValue → reject with "0|Error" (logged for investigation)
- * - Idempotent: if Payment already COMPLETED, returns "1|OK" without double-processing
+ * - Idempotent: 同一筆付款只有一則通知能把它變成「已付」，其他的只回 "1|OK"
  * - Uses prisma.$transaction for atomic Payment + Order updates
  *
  * CSRF: This route is naturally exempt — src/proxy.ts does not match it,
@@ -92,18 +92,8 @@ export async function POST(request: NextRequest) {
       return ok();
     }
 
-    // ── 5. Idempotency guard ─────────────────────────────────────────────────
-    // If already processed, do NOT double-update to prevent side effects
-    if (payment.paymentStatus === PaymentStatus.COMPLETED) {
-      console.info(
-        `[ECPay Callback] Payment ${MerchantTradeNo} already COMPLETED — skipping`
-      );
-      return ok();
-    }
-
+    // ── 5. 收到的通知要跟這筆付款對得起來 ──────────────────────────────────
     const isSuccess = RtnCode === '1';
-
-    // ── 5b. 收到的通知要跟這筆付款對得起來 ──────────────────────────────────
     if (MerchantID !== getMerchant().config.MerchantID || (isSuccess && Number(TradeAmt) !== payment.totalAmount)) {
       console.error(
         `[ECPay Callback] MerchantID or TradeAmt mismatch for ${MerchantTradeNo}: ` +
@@ -119,60 +109,62 @@ export async function POST(request: NextRequest) {
     }
 
     // ── 6. Atomic transaction: update Payment + Order ────────────────────────
-    await prisma.$transaction(async (tx) => {
-      if (isSuccess) {
-        // Determine paidAt: prefer ECPay-reported PaymentDate, fallback to now()
-        const paidAt = PaymentDate ? new Date(PaymentDate) : new Date();
-
-        // Update Payment record to COMPLETED
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: {
-            paymentStatus: PaymentStatus.COMPLETED,
-            ecpayTradeNo: ecpayTradeNo || null,
-            paymentMethod: paymentMethod || null,
-            rtnCode: RtnCode,
-            rtnMsg: RtnMsg || null,
-            rawCallback: rawBody as Record<string, string>,
-            paidAt,
-          },
-        });
-
-        // Update Order: mark as paid
-        await tx.order.update({
-          where: { id: payment.orderId },
-          data: {
-            paymentStatus: PaymentStatus.COMPLETED,
-            status: OrderStatus.PAID,
-            // Store ECPay TradeNo as our transactionId reference
-            transactionId: ecpayTradeNo || null,
-            paidAt,
-          },
-        });
-      } else {
-        // Payment failed or cancelled
-        await tx.payment.update({
-          where: { id: payment.id },
+    // 條件寫在更新裡，由資料庫決定誰先：只有還沒付（或之前失敗）的付款會被改到
+    const notYetPaid = {
+      id: payment.id,
+      paymentStatus: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] },
+    };
+    const changed = await prisma.$transaction(async (tx) => {
+      if (!isSuccess) {
+        // Note: Order stays at PENDING_PAYMENT so customer can retry
+        // (do NOT set order.paymentStatus = FAILED — that would block retries)
+        const { count } = await tx.payment.updateMany({
+          where: notYetPaid,
           data: {
             paymentStatus: PaymentStatus.FAILED,
             rtnCode: RtnCode,
             rtnMsg: RtnMsg || null,
-            rawCallback: rawBody as Record<string, string>,
+            rawCallback: rawBody,
           },
         });
-
-        // Note: Order stays at PENDING_PAYMENT so customer can retry
-        // (do NOT set order.paymentStatus = FAILED — that would block retries)
+        return count === 1;
       }
+
+      const paidAt = PaymentDate ? new Date(PaymentDate) : new Date();
+      const { count } = await tx.payment.updateMany({
+        where: notYetPaid,
+        data: {
+          paymentStatus: PaymentStatus.COMPLETED,
+          ecpayTradeNo: ecpayTradeNo || null,
+          paymentMethod: paymentMethod || null,
+          rtnCode: RtnCode,
+          rtnMsg: RtnMsg || null,
+          rawCallback: rawBody,
+          paidAt,
+        },
+      });
+      if (count === 0) return false;
+
+      await tx.order.update({
+        where: { id: payment.orderId },
+        data: {
+          paymentStatus: PaymentStatus.COMPLETED,
+          status: OrderStatus.PAID,
+          // Store ECPay TradeNo as our transactionId reference
+          transactionId: ecpayTradeNo || null,
+          paidAt,
+        },
+      });
+      return true;
     });
 
     console.info(
-      `[ECPay Callback] MerchantTradeNo=${MerchantTradeNo} processed. ` +
+      `[ECPay Callback] MerchantTradeNo=${MerchantTradeNo} ${changed ? 'processed' : 'already paid, skipped'}. ` +
         `RtnCode=${RtnCode} orderId=${payment.orderId}`
     );
 
     // ── 7. Send confirmation emails after successful payment (non-blocking) ──
-    if (isSuccess) {
+    if (isSuccess && changed) {
       const order = await prisma.order.findUnique({
         where: { id: payment.orderId },
         include: {
