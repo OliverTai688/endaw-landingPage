@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { Mail, Send, CheckCircle, XCircle, RefreshCw, Save, ChevronLeft, ChevronRight } from "lucide-react";
+import { formatTaipeiTime } from "@/lib/datetime";
 
 type TemplateType = "ORDER_CONFIRMATION_ORDERER" | "ORDER_CONFIRMATION_ATTENDEE";
 
@@ -301,9 +302,7 @@ export default function EmailManager() {
                           </span>
                         </td>
                         <td className="py-3 pr-4 text-[11px] text-gray-500 whitespace-nowrap">
-                          {log.sentAt
-                            ? new Date(log.sentAt).toLocaleString("zh-TW", { hour12: false })
-                            : new Date(log.createdAt).toLocaleString("zh-TW", { hour12: false })}
+                          {formatTaipeiTime(log.sentAt ?? log.createdAt)}
                         </td>
                         <td className="py-3 pr-4 max-w-[160px] truncate text-[11px] text-red-400/70">
                           {log.error ?? ""}

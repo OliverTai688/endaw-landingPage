@@ -19,7 +19,7 @@
  */
 import { NextRequest, after } from 'next/server';
 import prisma from '@/lib/prisma';
-import { getMerchant, verifyCallbackCheckMacValue } from '@/lib/ecpay';
+import { getMerchant, parseECPayDate, verifyCallbackCheckMacValue } from '@/lib/ecpay';
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 import { sendPaidOrderEmails } from '@/lib/email-service';
 
@@ -134,7 +134,7 @@ export async function POST(request: NextRequest) {
         return count === 1;
       }
 
-      const paidAt = PaymentDate ? new Date(PaymentDate) : new Date();
+      const paidAt = parseECPayDate(PaymentDate) ?? new Date();
       const { count } = await tx.payment.updateMany({
         where: notYetPaid,
         data: {

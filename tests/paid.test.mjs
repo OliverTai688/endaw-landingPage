@@ -143,3 +143,27 @@ describe('同一筆付款來很多則通知', () => {
     }
   });
 });
+
+describe('付款時間', () => {
+  const stored = async (orderId) =>
+    (await rows(
+      `select to_char(o."paidAt", 'YYYY-MM-DD HH24:MI:SS') "order", to_char(p."paidAt", 'YYYY-MM-DD HH24:MI:SS') payment
+       from "Order" o join "Payment" p on p."orderId"=o.id where o.id=$1`,
+      [orderId]
+    ))[0];
+
+  test('綠界給的是台灣時間，存進去是同一個時刻（UTC）', async () => {
+    const { orderId, notice } = await readyToPay();
+    await notify(site.origin, { ...notice, PaymentDate: '2027/01/01 02:30:15' });
+    assert.deepEqual(await stored(orderId), { order: '2026-12-31 18:30:15', payment: '2026-12-31 18:30:15' });
+  });
+
+  test('時間空白或看不懂：付款照算，用收到的時間', async () => {
+    for (const PaymentDate of ['', '不是時間']) {
+      const { orderId, notice } = await readyToPay();
+      assert.equal(await notify(site.origin, { ...notice, PaymentDate }), '1|OK');
+      const { order } = await stored(orderId);
+      assert.ok(Math.abs(Date.parse(`${order.replace(' ', 'T')}Z`) - Date.now()) < 10_000, order);
+    }
+  });
+});

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { OrderStatus, PaymentStatus } from "@prisma/client";
 import { useOrders } from "@/components/providers/OrderProvider";
+import { formatTaipeiTime } from "@/lib/datetime";
 
 interface Payment {
     id: string;
@@ -164,7 +165,7 @@ export default function OrderDetailPage() {
                             {order.orderNumber}
                         </h1>
                         <p className="text-gray-500 text-xs font-light mt-1">
-                            建立於 {new Date(order.createdAt).toLocaleString("zh-TW")}
+                            建立於 {formatTaipeiTime(order.createdAt)}
                         </p>
                     </div>
                     <span
@@ -393,7 +394,7 @@ export default function OrderDetailPage() {
                                                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${paymentStatusConfig[payment.paymentStatus].className}`}>
                                                         {paymentStatusConfig[payment.paymentStatus].label}
                                                     </span>
-                                                    <p className="text-[10px] text-gray-500">{new Date(payment.createdAt).toLocaleString("zh-TW")}</p>
+                                                    <p className="text-[10px] text-gray-500">{formatTaipeiTime(payment.createdAt)}</p>
                                                 </div>
                                             </div>
 
@@ -414,7 +415,7 @@ export default function OrderDetailPage() {
                                                 </div>
                                                 <div>
                                                     <p className="text-gray-500 mb-1">付款時間</p>
-                                                    <p className="text-gray-300">{payment.paidAt ? new Date(payment.paidAt).toLocaleString("zh-TW") : "—"}</p>
+                                                    <p className="text-gray-300">{payment.paidAt ? formatTaipeiTime(payment.paidAt) : "—"}</p>
                                                 </div>
                                             </div>
 

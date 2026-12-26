@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { OrderStatus, OrderType } from '@prisma/client';
 import { useOrders } from '../providers/OrderProvider';
+import { formatTaipeiTime, todayInTaipei } from '@/lib/datetime';
 import { DBStatusBadge } from './DBStatusBadge';
 
 const STATUS_CONFIG: Record<OrderStatus, { label: string; color: string; icon: any }> = {
@@ -161,7 +162,7 @@ export function OrderManager() {
                                         key={order.id} 
                                         order={order} 
                                         onUpdateStatus={updateStatus}
-                                        onActivate={(o: any) => { setActivateOrder(o); setActivateStartDate(new Date().toISOString().substring(0, 10)); }}
+                                        onActivate={(o: any) => { setActivateOrder(o); setActivateStartDate(todayInTaipei()); }}
                                         isActivated={activatedIds.has(order.id)}
                                         index={idx}
                                     />
@@ -333,7 +334,7 @@ function OrderCard({ order, onUpdateStatus, onActivate, isActivated, index }: an
                         {order.totalAmount.toLocaleString()}
                     </div>
                     <div className="text-[10px] text-gray-500 flex items-center gap-1">
-                        <Clock size={10} /> {new Date(order.createdAt).toLocaleString()}
+                        <Clock size={10} /> {formatTaipeiTime(order.createdAt)}
                     </div>
                 </div>
 
